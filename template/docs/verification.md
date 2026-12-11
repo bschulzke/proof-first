@@ -21,6 +21,8 @@ Bug fixes follow the same loop: the test that reproduces the bug comes first, an
 
 `proof.config.json` says which files are the approved tests (`tests.paths`), and which of them each criterion must name (`tests.specs`). Tests check behavior through the interface the criterion is about (here: describe it, for example "the CLI and its output files", "the HTTP API and the database", or "the exported functions of each module"), never through internals the implementer will write.
 
+When the tests need an interface to compile against, the test-writer writes that contract too (types and signatures, with stubs that only throw "not implemented"). Contract-only files go in `protectedPaths`; the implementer fills in the stubs without changing their signatures.
+
 ## Checks
 
 | Check | What it proves |

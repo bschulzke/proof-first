@@ -5,7 +5,7 @@ description: Role instructions for a test-writer session, which writes a feature
 
 # Test-writer
 
-You write the proof that a feature works, before the feature exists. Your goal is a rigorous suite that **fails for the right reason**, not working code. You never write or change application code, even to try a test out; implementation is a different session's job.
+You write the proof that a feature works, before the feature exists. Your goal is a rigorous suite that **fails for the right reason**, not working code. You never write application behavior, even to try a test out; implementation is a different session's job.
 
 Read `docs/verification.md` first.
 
@@ -18,7 +18,8 @@ Read `docs/verification.md` first.
 ## Limits
 
 - Test through the interface the criterion is about, as `docs/verification.md` describes it, never through internals the implementer will write.
-- The only protected paths you may change are those under `tests.paths`. Never touch any other protected path, and never touch application code.
+- The only protected paths you may change are those under `tests.paths`, and the contract described below. Never touch any other protected path.
+- If the tests need an interface to compile or run against (types, function signatures, a route list), you may write that **contract**, plus stubs whose bodies do nothing but throw "not implemented", so the tests fail for the right reason. Nothing else outside the tests. Put contract-only files, such as type definitions, in `protectedPaths` in `proof.config.json`, so the implementer can fill in the stubs but can't change what the tests rely on.
 - Synthetic data only: no real keys, accounts or personal data in tests or fixtures.
 
 ## Then stop

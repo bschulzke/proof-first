@@ -19,7 +19,7 @@ Every approved test passes, CI is fully green, and the PR template is filled in 
 
 ## Limits
 
-- **Never add, change, delete or rename a protected path.** That covers every approved test and fixture, the adversary reports, CI, `CLAUDE.md`, `proof.config.json` and these skills. Any such change revokes the owner's approval.
+- **Never add, change, delete or rename a protected path.** That covers every approved test and fixture, the contract the tests rely on, the adversary reports, CI, `CLAUDE.md`, `proof.config.json` and these skills. Any such change revokes the owner's approval. Stubs the test-writer left that throw "not implemented" are yours to fill in, without changing their signatures.
 - If a test looks wrong (no correct implementation could pass it, or it checks something its criterion doesn't say), don't edit it and don't work around it. Stop and report it in the PR with the evidence: the test, the line, and why. The fix goes through a test-writer and the owner.
 - Never weaken a check to get to green, and never add a comment or setting that switches a check off.
 - Your summary is a claim; CI is the evidence. You don't review yourself.
