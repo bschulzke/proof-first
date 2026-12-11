@@ -1,0 +1,32 @@
+name: Verification guard
+
+# This repo's checks decide whether other projects' changes are trusted, so
+# every change here needs the owner's approval too. Runs this repo's own guard
+# action from the BASE commit, so a pull request can't edit the guard that
+# judges it. Nothing from the pull request is checked out or run.
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] base-branch code only; the PR's code is never checked out or run
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions: {}
+
+concurrency:
+  group: verification-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Verification guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Check out the base commit (never the PR's code)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: ./actions/verification-guard # zizmor: ignore[self-repository] must run the base commit checked out above, never the PR's copy

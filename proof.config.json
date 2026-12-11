@@ -1,0 +1,9 @@
+{
+  "$comment": "This repo's own settings. Everything here decides whether other projects' changes are trusted, so all of it is protected.",
+  "defaultBranch": "main",
+  "protectedPaths": ["actions/", "template/", "scripts/", "README.md"],
+  "tests": {
+    "paths": ["actions/**/*.test.*", "scripts/*.test.mjs"],
+    "specs": ["actions/**/*.test.*", "scripts/*.test.mjs"]
+  }
+}

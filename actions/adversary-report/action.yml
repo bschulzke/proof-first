@@ -1,0 +1,26 @@
+name: Adversary report
+description: >-
+  Fails a pull request that changes the owner-approved tests unless it carries
+  a current adversary report with no open gaps. Check out the PR's head with
+  fetch-depth 0 first.
+inputs:
+  pr:
+    description: The pull request number.
+    required: true
+  base:
+    description: The pull request's base commit.
+    required: true
+  head:
+    description: The pull request's head commit.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check the adversary report
+      shell: bash
+      env:
+        CHECK: ${{ github.action_path }}/check.mjs
+        PR_NUMBER: ${{ inputs.pr }}
+        BASE_SHA: ${{ inputs.base }}
+        HEAD_SHA: ${{ inputs.head }}
+      run: node "$CHECK" check --pr "$PR_NUMBER" --base "$BASE_SHA" --head "$HEAD_SHA"

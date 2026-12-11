@@ -1,0 +1,13 @@
+{
+  "$comment": "Settings for the shared proof checks. Protected: any change needs the owner's approval. See the template's README for every setting.",
+  "defaultBranch": "main",
+  "protectedPaths": ["docs/verification.md"],
+  "tests": {
+    "paths": ["tests/"],
+    "specs": ["tests/**"],
+    "ignore": ["**/package.json", "**/package-lock.json"]
+  },
+  "adversary": { "reports": "docs/adversary/", "minAttempts": 1 },
+  "mutation": null,
+  "renovate": null
+}

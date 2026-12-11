@@ -1,0 +1,18 @@
+name: Verification guard
+description: >-
+  Flags a pull request that changes protected verification files (tests, CI,
+  agent rules, the project's proof.config.json) and fails until the owner adds
+  the verification-approved label. Any later change to those files revokes the
+  approval. Run it on pull_request_target, after checking out proof.config.json
+  from the base commit.
+runs:
+  using: composite
+  steps:
+    - name: Run the guard
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        GUARD_DIR: ${{ github.action_path }}
+      with:
+        script: |
+          const guard = require(require('node:path').join(process.env.GUARD_DIR, 'guard.cjs'))
+          await guard.run({ github, context, core })

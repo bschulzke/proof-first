@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The shared actions run on the runner's own Node; test on the oldest one we support.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+      - name: Unit and end-to-end tests
+        run: node --test
+      - name: Every proof.config.json in this repo is valid
+        run: node -e "for (const f of ['proof.config.json', 'template/proof.config.json']) require('./actions/lib/config.cjs').loadFile(f)"
+
+  workflow-security:
+    name: CI configuration security
+    # Lints this repo's workflows and actions, and the workflows a project
+    # gets from the template, exactly as scripts/init.mjs writes them.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up a sample project from the template
+        env:
+          REPO: ${{ github.repository }}
+          REF: ${{ github.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sample"
+          node scripts/init.mjs "$RUNNER_TEMP/sample" --repo "$REPO" --ref "$REF" --default-branch main
+          if grep -rn "__TEMPLATE_" "$RUNNER_TEMP/sample"; then echo "Placeholders left in the sample project"; exit 1; fi
+      - name: actionlint
+        env:
+          # renovate: datasource=pypi depName=actionlint-py
+          ACTIONLINT_VERSION: 1.7.12.25
+        run: |
+          pipx run --spec "actionlint-py==$ACTIONLINT_VERSION" actionlint -color
+          pipx run --spec "actionlint-py==$ACTIONLINT_VERSION" actionlint -color "$RUNNER_TEMP"/sample/.github/workflows/*.yml
+      - name: zizmor
+        if: ${{ !cancelled() }}
+        env:
+          # renovate: datasource=pypi depName=zizmor
+          ZIZMOR_VERSION: 1.33.1
+        run: pipx run "zizmor==$ZIZMOR_VERSION" --persona=regular .github/workflows actions "$RUNNER_TEMP/sample/.github/workflows"

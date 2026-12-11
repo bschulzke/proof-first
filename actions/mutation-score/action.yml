@@ -1,0 +1,31 @@
+name: Mutation score
+description: >-
+  Fails when the mutation score in a mutation-testing-elements JSON report is
+  below the threshold in proof.config.json. Run your own mutation tool first;
+  this only reads its report.
+inputs:
+  base:
+    description: >-
+      The commit whose proof.config.json sets the threshold. On a pull request,
+      pass the base commit (and check out with fetch-depth 0) so a PR can't
+      lower its own bar. Leave empty to use the working tree's copy.
+    required: false
+    default: ''
+  report:
+    description: The report's path, if not the one in proof.config.json.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Check the mutation score
+      shell: bash
+      env:
+        SCORE: ${{ github.action_path }}/score.mjs
+        BASE_SHA: ${{ inputs.base }}
+        REPORT: ${{ inputs.report }}
+      run: |
+        set -- 
+        if [ -n "$BASE_SHA" ]; then set -- "$@" --base "$BASE_SHA"; fi
+        if [ -n "$REPORT" ]; then set -- "$@" --report "$REPORT"; fi
+        node "$SCORE" "$@"
