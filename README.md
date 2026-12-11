@@ -21,7 +21,7 @@ Every check reads its rules from the project's `proof.config.json` **at the pull
 From a checkout of this repo at the commit you want to pin:
 
 ```sh
-node scripts/init.mjs ../my-project --repo bschulzke/<this repo> --ref "$(git rev-parse HEAD)"
+node scripts/init.mjs ../my-project --repo bschulzke/proof_first --ref "$(git rev-parse HEAD)"
 ```
 
 It never overwrites a file the project already has (it lists them for you to merge), except that it adds its rules block to an existing `CLAUDE.md`. Then:
