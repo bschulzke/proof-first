@@ -10,6 +10,9 @@ export interface Io {
 }
 
 const USAGE = `Usage:
+  proof-first init --ref <sha> [--test-command <command>] [--approver <key.pub>]
+                                                   Set this repository up to use proof-first, with CI running
+                                                   bschulzke/proof-first at commit <sha>
   proof-first check --base <ref> [--head <ref>]   Run every check on the change from base to head (HEAD by default)
   proof-first hash [--base <ref>]                  Print the approval hash of the protected files committed at HEAD,
                                                    under the settings at <ref> (HEAD by default)
