@@ -17,8 +17,13 @@ const USAGE = `Usage:
   proof-first check --base <ref> [--head <ref>]   Run every check on the change from base to head (HEAD by default)
   proof-first hash [--base <ref>]                  Print the approval hash of the protected files committed at HEAD,
                                                    under the settings at <ref> (HEAD by default)
+  proof-first loop --spec <file> [--permission-mode <mode>]
+                                                   Turn a spec into criteria and failing tests on the branch
+                                                   proof-first/<spec name>, with Claude Code, and stop for your
+                                                   approval. Sessions run with <mode>: acceptEdits (the default),
+                                                   auto, bypassPermissions, manual, dontAsk or plan
 
-Exit codes: 0 no findings, 1 findings, 2 the check couldn't run.
+Exit codes: 0 no findings, 1 findings, 2 the command couldn't run.
 `
 
 /** Runs "proof-first <command> ...". Resolves to the exit code. */
@@ -29,7 +34,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
     return command === undefined ? 2 : 0
   }
   if (command.startsWith('-')) {
-    io.stderr(`proof-first needs a command before its options: init, check or hash.\n\n${USAGE}`)
+    io.stderr(`proof-first needs a command before its options: init, check, hash or loop.\n\n${USAGE}`)
     return 2
   }
   // init reads its own options.

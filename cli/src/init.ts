@@ -53,7 +53,13 @@ export async function init(argv: string[], io: Io): Promise<number> {
     else {
       const command = testCommand(root, options.get('test-command'))
       const approver = await approverKey(repo, io.cwd, options.get('approver'), warnings)
-      const settings = { tests: { command }, protectedPaths: ['.github/', '.claude/', 'CLAUDE.md', 'AGENTS.md'], approvers: [approver] }
+      const settings = {
+        tests: { command },
+        protectedPaths: ['.github/', '.claude/', 'CLAUDE.md', 'AGENTS.md'],
+        // SET-4: paths that aren't app code, so a change touching only these runs no tests.
+        exemptPaths: ['docs/', '**/*.md', CONFIG_FILE, WORKFLOW_FILE],
+        approvers: [approver],
+      }
       files.push([CONFIG_FILE, JSON.stringify(settings, null, 2) + '\n'])
     }
 

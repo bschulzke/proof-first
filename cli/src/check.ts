@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep, isAbsolute } from 'node:path'
 import { approvalHash, approvalTrailer } from './approval.js'
-import { CONFIG_FILE, ConfigError, isProtected, parseConfig } from './config.js'
+import { CONFIG_FILE, ConfigError, isExempt, isProtected, parseConfig } from './config.js'
 import { CriteriaError, parseCriteria } from './criteria.js'
 import { GitError, Repo, cleanEnv, run, type TreeEntry } from './git.js'
 import { checkGreen } from './green.js'
@@ -81,6 +81,9 @@ async function check(options: CheckOptions): Promise<CheckReport> {
   try {
     const changed = await changedFiles(repo, base, head)
     const protectedChanged = changed.filter(protect)
+    // SHORT-2: a change with no app code in it runs no tests.
+    const noAppCode = changed.length > 0 && changed.every((path) => isExempt(config, path))
+    const noTests = 'Every file changed between base and head is in exemptPaths, so no app code changed'
     let redResults: TestResult[] | null = null
 
     if (protectedChanged.length === 0) {
@@ -106,14 +109,23 @@ async function check(options: CheckOptions): Promise<CheckReport> {
         report.notes.push(`The approval commit is ${approval.sha}.`)
         findings.push(...(await checkApproval(repo, config, base, head, approval, work)))
 
-        const red = await runner('the approved commit').run(approval.sha)
-        if ('error' in red) findings.push(red.error)
+        if (noAppCode) skip('red', noTests)
         else {
-          redResults = red.results
-          findings.push(...checkRed(red.results, config.red))
+          const red = await runner('the approved commit').run(approval.sha)
+          if ('error' in red) findings.push(red.error)
+          else {
+            redResults = red.results
+            findings.push(...checkRed(red.results, config.red))
+          }
         }
-
       }
+    }
+
+    if (noAppCode) {
+      if (!report.skipped.some((s) => s.check === 'red')) skip('red', noTests)
+      skip('green', noTests)
+      skip('mutation', noTests)
+      return report
     }
 
     const headRun = await runner('head').run(head)
@@ -133,6 +145,16 @@ async function check(options: CheckOptions): Promise<CheckReport> {
       if (mutation.skipped) skip('mutation', 'No file changed between base and head appears in the mutation report')
     }
     return report
+  } finally {
+    await rm(work, { recursive: true, force: true })
+  }
+}
+
+/** Runs the tests on a copy of one commit, the way check runs them on an approved commit. */
+export async function testCommit(repo: Repo, config: ProofConfig, commit: string, label: string): Promise<Outcome> {
+  const work = await realpath(await mkdtemp(join(tmpdir(), 'proof-first-')))
+  try {
+    return await new TestRunner(repo, config, join(work, 'run'), label).run(commit)
   } finally {
     await rm(work, { recursive: true, force: true })
   }
@@ -274,7 +296,7 @@ async function verifySignature(repo: Repo, sha: string, approvers: string[], wor
   return `its signature doesn't verify against the keys in approvers${detail ? ` (${detail})` : ''}`
 }
 
-async function readCriteria(repo: Repo, config: ProofConfig, commit: string): Promise<{ criteria: Criterion[] } | { error: Finding }> {
+export async function readCriteria(repo: Repo, config: ProofConfig, commit: string): Promise<{ criteria: Criterion[] } | { error: Finding }> {
   const entries = (await repo.tree(commit)).filter((e) => e.type === 'blob' && e.path.startsWith(config.criteria) && e.path.endsWith('.md'))
   const blobs = await repo.blobs(entries.map((e) => e.sha))
   try {
@@ -298,7 +320,7 @@ function missingFromRed(red: TestResult[], head: TestResult[]): Finding[] {
   return findings
 }
 
-type Outcome = { results: TestResult[] } | { error: Finding }
+export type Outcome = { results: TestResult[] } | { error: Finding }
 
 /** Runs the test command on a copy of one commit, outside the repository. */
 class TestRunner {
