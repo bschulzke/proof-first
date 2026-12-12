@@ -133,8 +133,6 @@ describe('the settings file', () => {
     const config = parseConfig(read(p.dir, SETTINGS))
     expect({ ...config, protectedPaths: [...config.protectedPaths].sort() }).toEqual({
       criteria: 'proof/criteria/',
-      cheats: 'proof/cheats/',
-      cheatsPerCriterion: 3,
       tests: { paths: ['test/'], command: 'node test/run.mjs' },
       red: { failureTypes: ['AssertionError'], stubMarker: 'proof-first: not implemented' },
       protectedPaths: ['.claude/', '.github/', 'AGENTS.md', 'CLAUDE.md'],
