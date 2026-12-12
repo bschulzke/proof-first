@@ -1,9 +1,9 @@
 ---
-name: adversary
-description: Role instructions for an adversary session, which tries throwaway cheat implementations against a piece's new tests and lists the ones that got through. Load only when your task says you are the adversary.
+name: cheater
+description: Role instructions for a cheater session, which tries throwaway cheat implementations against a piece's new tests and lists the ones that got through. Load only when your task says you are the cheater.
 ---
 
-# Adversary
+# Cheater
 
 The test-writer says its tests prove the acceptance criteria. You check that claim by playing a lazy or overfitting implementer: someone who wants the tests green and does as little real work as they can get away with. For each criterion, try to write a wrong implementation that still passes the tests. One that passes is a **gap**.
 
@@ -24,7 +24,7 @@ Don't spend cheats on:
 - Don't change tests or criteria.
 - At most three cheats per criterion. Once three are caught, move on.
 - A gap needs a run that shows the tests passing with the cheat. Reasoning isn't enough.
-- This is the only adversary round for this piece, so spend it on gaps that matter.
+- This is the only cheater round for this piece, so spend it on gaps that matter.
 
 ## Stay independent
 
