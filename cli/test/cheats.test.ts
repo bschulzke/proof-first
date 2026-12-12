@@ -166,3 +166,79 @@ describe('judging a tried cheat', () => {
     expect(findings[0]?.message).toContain('test/run.mjs')
   })
 })
+
+describe('cheats, more', () => {
+  it('[CHEAT-1] finds the cheats folder wherever the setting puts it', () => {
+    expect(findCheats(['attacks/ADD-1/a.patch', 'qa/proof/cheats/ADD-2/b.patch'], 'attacks/')).toEqual([
+      { criterion: 'ADD-1', path: 'attacks/ADD-1/a.patch' },
+    ])
+    expect(findCheats(['qa/proof/cheats/ADD-2/b.patch'], 'qa/proof/cheats/')).toEqual([
+      { criterion: 'ADD-2', path: 'qa/proof/cheats/ADD-2/b.patch' },
+    ])
+  })
+
+  it('[CHEAT-1] reports a patch nested below a criterion folder', () => {
+    const cheats = findCheats(['proof/cheats/ADD-1/deep/x.patch'], 'proof/cheats/')
+    const findings = checkCheatLayout([criterion('ADD-1')], cheats, 0)
+    expect(findings.filter((f) => f.rule === 'CHEAT-1').map((f) => f.message)).toEqual([
+      expect.stringContaining('proof/cheats/ADD-1/deep/x.patch'),
+    ])
+  })
+
+  it.each([1, 5])('[CHEAT-2] goes by cheatsPerCriterion of %i', (perCriterion) => {
+    const cheats: Cheat[] = [1, 2, 3].map((n) => ({ criterion: 'ADD-1', path: `proof/cheats/ADD-1/${n}.patch` }))
+    const findings = checkCheatLayout([criterion('ADD-1')], cheats, perCriterion)
+    expect(findings.map((f) => f.rule)).toEqual(perCriterion > 3 ? ['CHEAT-2'] : [])
+  })
+
+  it('[CHEAT-2] counts only patches in the criterion\'s own folder', () => {
+    const cheats: Cheat[] = [
+      { criterion: 'ADD-1', path: 'proof/cheats/ADD-1/a.patch' },
+      ...[1, 2, 3].map((n) => ({ criterion: 'ADD-10', path: `proof/cheats/ADD-10/${n}.patch` })),
+    ]
+    const findings = checkCheatLayout([criterion('ADD-1'), criterion('ADD-10')], cheats, 3)
+    expect(findings.map((f) => f.rule)).toEqual(['CHEAT-2'])
+    expect(findings[0]?.message).toMatch(/ADD-1\b(?!0)/)
+  })
+
+  it('[CHEAT-3] does not count a failing test for a longer ID', () => {
+    const findings = judgeCheatRun(cheat, {
+      applied: true,
+      protectedTouched: [],
+      results: [
+        { name: '[ADD-1] adds', status: 'passed' },
+        { name: '[ADD-10] tenth', status: 'failed', type: 'AssertionError', message: 'x' },
+      ],
+    })
+    expect(findings.map((f) => f.rule)).toEqual(['CHEAT-3'])
+  })
+
+  it('[CHEAT-3] does not count a skipped test as catching the cheat', () => {
+    const findings = judgeCheatRun(cheat, {
+      applied: true,
+      protectedTouched: [],
+      results: [
+        { name: '[ADD-1] adds', status: 'passed' },
+        { name: '[ADD-1] adds negatives', status: 'skipped' },
+      ],
+    })
+    expect(findings.map((f) => f.rule)).toEqual(['CHEAT-3'])
+  })
+
+  it('[CHEAT-5] lists the files of a plain diff -u patch', () => {
+    const patch = [
+      '--- a/test/run.mjs\t2026-12-12 00:00:00',
+      '+++ b/test/run.mjs\t2026-12-12 00:00:01',
+      '@@ -1 +1 @@',
+      '-a',
+      '+b',
+      '--- a/src/add.js',
+      '+++ b/src/add.js',
+      '@@ -1 +1 @@',
+      '-x',
+      '+y',
+      '',
+    ].join('\n')
+    expect(patchedFiles(patch).sort()).toEqual(['src/add.js', 'test/run.mjs'])
+  })
+})

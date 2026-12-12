@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { main } from '../src/cli.js'
-import { type Fixture, STUB, story } from './helpers/fixture.js'
+import { CHEATS, CONFIG, type Fixture, STUB, story } from './helpers/fixture.js'
 
 const made: Fixture[] = []
 afterEach(() => {
@@ -50,6 +50,22 @@ describe('proof-first check', () => {
     expect(stderr).toContain('no-such-ref')
   })
 
+  it('[CLI-1] checks the commit given by --head', async () => {
+    const s = make()
+    s.fixture.write({ 'src/add.js': CHEATS.subtract })
+    s.fixture.commit('Break adding after the checked commit')
+    const { code } = await run(s.fixture.dir, 'check', '--base', s.base, '--head', s.head)
+    expect(code).toBe(0)
+  })
+
+  it('[CLI-1] exits 2 when the settings cannot be read', async () => {
+    const s = make()
+    s.fixture.write({ [CONFIG]: '{ not json' })
+    const broken = s.fixture.commit('Break the settings')
+    const { code } = await run(s.fixture.dir, 'check', '--base', broken, '--head', broken)
+    expect(code).toBe(2)
+  })
+
   it('[CLI-1] exits 2 without --base', async () => {
     const s = make()
     const { code } = await run(s.fixture.dir, 'check')
@@ -63,5 +79,13 @@ describe('proof-first hash', () => {
     const { code, stdout } = await run(s.fixture.dir, 'hash')
     expect(code).toBe(0)
     expect(stdout.trim()).toBe(s.fixture.hash('HEAD'))
+  })
+
+  it('[CLI-2] prints the committed hash when there are uncommitted changes', async () => {
+    const s = make()
+    const committed = s.fixture.hash('HEAD')
+    s.fixture.write({ 'test/run.mjs': '// edited\n' })
+    const { stdout } = await run(s.fixture.dir, 'hash')
+    expect(stdout.trim()).toBe(committed)
   })
 })

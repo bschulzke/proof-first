@@ -52,4 +52,38 @@ describe('JUnit results', () => {
       expect(() => parseJUnit(text)).toThrow(JUnitError)
     },
   )
+
+  it('[JUNIT-1] reads the status whatever other children come first', () => {
+    const xml = `<testsuite>
+      <testcase name="[A-1] a"><system-out>log</system-out><failure type="AssertionError" message="no"/></testcase>
+      <testcase name="[A-1] b"><system-err>log</system-err><properties/><error type="Error" message="boom"/></testcase>
+      <testcase name="[A-1] c"><system-out>log</system-out><skipped/></testcase>
+      <testcase name="[A-1] d"><system-out>only output</system-out></testcase>
+    </testsuite>`
+    expect(parseJUnit(xml).map((r) => [r.name, r.status])).toEqual([
+      ['[A-1] a', 'failed'],
+      ['[A-1] b', 'errored'],
+      ['[A-1] c', 'skipped'],
+      ['[A-1] d', 'passed'],
+    ])
+  })
+
+  it('[JUNIT-1] reads single-quoted attributes', () => {
+    const xml = `<testsuite><testcase name='[A-1] a "quoted"'><failure type='AssertionError' message='no'/></testcase></testsuite>`
+    expect(parseJUnit(xml)).toEqual([{ name: '[A-1] a "quoted"', status: 'failed', type: 'AssertionError', message: 'no' }])
+  })
+
+  it('[JUNIT-1] decodes escapes once', () => {
+    const xml = '<testsuite><testcase name="[A-1] a &amp;lt;b&amp;gt; &amp;amp;"/></testsuite>'
+    expect(parseJUnit(xml)[0]?.name).toBe('[A-1] a &lt;b&gt; &amp;')
+  })
+
+  it.each([
+    '<testsuites>',
+    '<testsuites><testsuite name="a"><testcase name="[A-1] a"/>',
+    '<testsuites><testsuite name="a"><testcase name="[A-1] a"/></testsuite>',
+    '<testsuite><testcase name="[A-1] a></testsuite>',
+  ])('[JUNIT-2] refuses XML that is cut off: %j', (text) => {
+    expect(() => parseJUnit(text)).toThrow(JUnitError)
+  })
 })

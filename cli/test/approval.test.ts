@@ -40,6 +40,17 @@ describe('approval hash', () => {
     expect(approvalHash([{ path: 'bin.dat', content: bytes }])).toBe(sha(`bin.dat\0${sha(bytes)}\n`))
   })
 
+  it('[APPROVE-2] sorts paths by their bytes, not by locale', () => {
+    const mixed = [
+      { path: 'test/a.mjs', content: 'a' },
+      { path: 'test/B.mjs', content: 'B' },
+      { path: 'test/_x.mjs', content: '_' },
+      { path: 'test/é.mjs', content: 'e' },
+      { path: 'Test.md', content: 'T' },
+    ]
+    expect(approvalHash(mixed)).toBe(expectedHash(mixed))
+  })
+
   it('[APPROVE-2] is a 64-character lowercase hex string', () => {
     expect(approvalHash(files)).toMatch(/^[0-9a-f]{64}$/)
   })

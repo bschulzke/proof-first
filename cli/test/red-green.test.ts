@@ -78,4 +78,56 @@ describe('after implementation', () => {
   it('[GREEN-1] reports a run with no tests', () => {
     expect(checkGreen([]).map((f) => f.rule)).toEqual(['GREEN-1'])
   })
+
+  it('[GREEN-1] reports a failing test with no criterion tag', () => {
+    const findings = checkGreen([{ name: '[A-1] fine', status: 'passed' }, { name: 'untagged', status: 'failed' }])
+    expect(findings.map((f) => f.rule)).toEqual(['GREEN-1'])
+    expect(findings[0]?.message).toContain('untagged')
+  })
+
+  it('[GREEN-1] judges tests that share a name one by one', () => {
+    const findings = checkGreen([
+      { name: '[A-1] same', status: 'passed' },
+      { name: '[A-1] same', status: 'failed', type: 'AssertionError', message: 'no' },
+    ])
+    expect(findings.map((f) => f.rule)).toEqual(['GREEN-1'])
+  })
+
+  it('[GREEN-1] reports every bad test', () => {
+    const findings = checkGreen([
+      { name: '[A-1] one', status: 'failed' },
+      { name: '[A-1] two', status: 'errored' },
+    ])
+    expect(findings).toHaveLength(2)
+  })
+})
+
+describe('before implementation, more', () => {
+  it('[RED-2] accepts a message that contains the stub marker', () => {
+    expect(
+      checkRed([{ name: '[A-1] stub', status: 'errored', type: 'Error', message: 'Error: proof-first: not implemented (src/add.ts:3)' }], red),
+    ).toEqual([])
+  })
+
+  it('[RED-2] reports every test that fails for the wrong reason', () => {
+    const findings = checkRed(
+      [
+        { name: '[A-1] one', status: 'errored', type: 'Error', message: "Cannot find module './add'" },
+        { name: '[A-1] two', status: 'failed', type: 'TypeError', message: 'add is not a function' },
+      ],
+      red,
+    )
+    expect(findings.map((f) => f.rule)).toEqual(['RED-2', 'RED-2'])
+    expect(findings.map((f) => f.message).join(' ')).toContain('[A-1] two')
+  })
+
+  it('[RED-2] counts only the configured types when the list is empty', () => {
+    const markerOnly = { failureTypes: [], stubMarker: 'proof-first: not implemented' }
+    expect(checkRed([{ name: '[A-1] a', status: 'failed', type: 'AssertionError', message: 'no' }], markerOnly).map((f) => f.rule)).toEqual(['RED-2'])
+  })
+
+  it('[RED-1] reports every test that passes', () => {
+    const findings = checkRed([{ name: '[A-1] one', status: 'passed' }, { name: '[A-1] two', status: 'passed' }], red)
+    expect(findings.map((f) => f.rule)).toEqual(['RED-1', 'RED-1'])
+  })
 })

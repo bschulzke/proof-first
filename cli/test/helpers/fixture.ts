@@ -91,7 +91,7 @@ export interface Fixture {
   /** The approval hash of the protected files at a commit, computed from APPROVE-2's definition. */
   hash(ref?: string, protectedPaths?: (path: string) => boolean): string
   /** An empty approval commit. Signed by the approver unless told otherwise. */
-  approve(options?: { sign?: 'approver' | 'stranger' | false; hash?: string }): string
+  approve(options?: { sign?: 'approver' | 'stranger' | false; hash?: string; isProtected?: (path: string) => boolean }): string
   cleanup(): void
 }
 
@@ -160,7 +160,7 @@ export function createFixture(): Fixture {
       return sha(lines)
     },
     approve(options = {}) {
-      const hash = options.hash ?? fixture.hash()
+      const hash = options.hash ?? fixture.hash('HEAD', options.isProtected)
       const sign = options.sign === undefined ? 'approver' : options.sign
       return fixture.commit(`Approve the adding criteria\n\nProof-Approved: ${hash}`, sign ? { sign } : {})
     },
@@ -181,6 +181,12 @@ export interface Story {
 export interface StoryOptions {
   /** Settings at the base commit. Defaults to the test command and the approver's key. */
   config?: Record<string, unknown> | null
+  /** Raw text for the base settings file, in place of config. */
+  configText?: string
+  /** The test runner's cases. Defaults to the two adding cases. */
+  cases?: Parameters<typeof runner>[0]
+  /** Which files the approval hash covers. Defaults to defaultProtected. */
+  isProtected?: (path: string) => boolean
   /** Which cheats to file under proof/cheats/ADD-1/. Defaults to the three the tests catch. */
   cheats?: (keyof typeof CHEATS)[]
   /** More files under the cheats folder, made while the stub is in place. */
@@ -209,13 +215,14 @@ export function settings(extra: Record<string, unknown> = {}): Record<string, un
 export function story(options: StoryOptions = {}): Story {
   const fixture = createFixture()
   const config = options.config === undefined ? settings() : options.config
-  fixture.write({ 'README.md': '# Adding\n', ...(config ? { [CONFIG]: JSON.stringify(config, null, 2) + '\n' } : {}) })
+  const configText = options.configText ?? (config ? JSON.stringify(config, null, 2) + '\n' : null)
+  fixture.write({ 'README.md': '# Adding\n', ...(configText === null ? {} : { [CONFIG]: configText }) })
   const base = fixture.commit('Start the project')
 
   const stub = options.stub === undefined ? STUB : options.stub
   fixture.write({
     'proof/criteria/add.md': CRITERIA,
-    'test/run.mjs': RUNNER,
+    'test/run.mjs': options.cases ? runner(options.cases) : RUNNER,
     ...(stub === null ? {} : { 'src/add.js': stub }),
     ...options.files,
   })
@@ -227,7 +234,9 @@ export function story(options: StoryOptions = {}): Story {
   Object.assign(patches, options.patches?.(fixture))
   fixture.write(patches)
   let approval = fixture.commit('Cheats for adding')
-  for (const a of options.approvals ?? [{}]) approval = fixture.approve(a)
+  for (const a of options.approvals ?? [{}]) {
+    approval = fixture.approve(options.isProtected ? { isProtected: options.isProtected, ...a } : a)
+  }
 
   fixture.write({ 'src/add.js': options.implementation ?? IMPLEMENTATION, ...options.after })
   const head = fixture.commit('Implement adding')
@@ -243,6 +252,8 @@ export function repoState(fixture: Fixture) {
     staged: fixture.git('diff', '--cached'),
     unstaged: fixture.git('diff'),
     worktrees: fixture.git('worktree', 'list', '--porcelain'),
-    branches: fixture.git('branch', '--list'),
+    refs: fixture.git('for-each-ref', '--format=%(refname) %(objectname)'),
+    stash: fixture.git('stash', 'list'),
+    settings: fixture.git('config', '--local', '--list'),
   }
 }

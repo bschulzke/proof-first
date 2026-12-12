@@ -126,6 +126,75 @@ describe('protected files', () => {
   })
 })
 
+describe('settings, every section', () => {
+  const parse = (extra: Record<string, unknown>) => () => parseConfig(JSON.stringify({ tests: { command: 'npm test' }, ...extra }))
+
+  it.each([
+    ['red.failureTypes', { red: { failureTypes: [] } }, (c: ReturnType<typeof parseConfig>) => c.red.failureTypes],
+    ['tests.paths', { tests: { command: 'npm test', paths: [] } }, (c: ReturnType<typeof parseConfig>) => c.tests.paths],
+    ['protectedPaths', { protectedPaths: [] }, (c: ReturnType<typeof parseConfig>) => c.protectedPaths],
+  ])('[CFG-1] keeps an empty %s as given', (_name, extra, pick) => {
+    expect(pick(parse(extra)())).toEqual([])
+  })
+
+  it.each([
+    ['stubmarker', { red: { stubmarker: 'TODO' } }],
+    ['reports', { mutation: { command: 'x', report: 'r.json', threshold: 80, reports: 'y' } }],
+  ])('[CFG-2] refuses the unknown setting %s inside a section', (name, extra) => {
+    expect(parse(extra)).toThrow(ConfigError)
+    expect(parse(extra)).toThrow(new RegExp(name))
+  })
+
+  it.each([
+    ['paths', { tests: { command: 'npm test', paths: 'test/' } }],
+    ['failureTypes', { red: { failureTypes: 'AssertionError' } }],
+    ['failureTypes', { red: { failureTypes: [1] } }],
+    ['stubMarker', { red: { stubMarker: 5 } }],
+    ['approvers', { approvers: [1] }],
+    ['criteria', { criteria: 3 }],
+    ['cheatsPerCriterion', { cheatsPerCriterion: -1 }],
+    ['cheatsPerCriterion', { cheatsPerCriterion: 2.5 }],
+    ['threshold', { mutation: { command: 'x', report: 'r.json', threshold: 101 } }],
+    ['threshold', { mutation: { command: 'x', report: 'r.json', threshold: -1 } }],
+    ['threshold', { mutation: { command: 'x', report: 'r.json' } }],
+    ['report', { mutation: { command: 'x', threshold: 80 } }],
+    ['command', { mutation: { report: 'r.json', threshold: 80 } }],
+  ])('[CFG-2] refuses a bad or missing %s', (name, extra) => {
+    expect(parse(extra)).toThrow(ConfigError)
+    expect(parse(extra)).toThrow(new RegExp(name))
+  })
+
+  it('[CFG-2] accepts edge values that are allowed', () => {
+    expect(parse({ cheatsPerCriterion: 1 })().cheatsPerCriterion).toBe(1)
+    expect(parse({ mutation: { command: 'x', report: 'r.json', threshold: 0 } })().mutation?.threshold).toBe(0)
+    expect(parse({ mutation: { command: 'x', report: 'r.json', threshold: 100 } })().mutation?.threshold).toBe(100)
+    expect(parse({ mutation: null })().mutation).toBeNull()
+  })
+
+  it.each([{ tests: {} }, { tests: { command: '   ' } }, { tests: { command: 5 } }])('[CFG-3] refuses %j', (raw) => {
+    expect(() => parseConfig(JSON.stringify(raw))).toThrow(ConfigError)
+    expect(() => parseConfig(JSON.stringify(raw))).toThrow(/tests\.command/)
+  })
+})
+
+describe('protected files, more patterns', () => {
+  const config = parseConfigSafe({
+    tests: { command: 'npm test', paths: ['test/', 'src/**/*.spec.ts'] },
+    protectedPaths: ['contracts/*.ts'],
+  })
+
+  it.each(['test/.setup.mjs', 'test/.hidden/case.mjs', 'src/a/b/add.spec.ts', 'src/a/b/c/d/add.spec.ts', 'contracts/.types.ts'])(
+    '[CFG-4] %s is protected',
+    (path) => {
+      expect(isProtected(config(), path)).toBe(true)
+    },
+  )
+
+  it.each(['src/a/b/add.ts', 'contracts/a/b.ts', 'tests/add.mjs'])('[CFG-4] %s is not protected', (path) => {
+    expect(isProtected(config(), path)).toBe(false)
+  })
+})
+
 // Builds the settings when a test runs, not when the file loads, so one
 // broken parser fails each test on its own instead of the whole file.
 function parseConfigSafe(raw: unknown) {
