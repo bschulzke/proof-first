@@ -1,5 +1,6 @@
 import { CheckError, hashWithRules, runCheck } from './check.js'
 import { Repo } from './git.js'
+import { init } from './init.js'
 import type { CheckReport } from './types.js'
 
 export interface Io {
@@ -23,6 +24,8 @@ export async function main(argv: string[], io: Io): Promise<number> {
     ;(command === undefined ? io.stderr : io.stdout)(USAGE)
     return command === undefined ? 2 : 0
   }
+  // init reads its own options.
+  if (command === 'init') return init(rest, io)
   let options: Map<string, string>
   try {
     options = readOptions(rest, command === 'check' ? ['base', 'head'] : ['base'])

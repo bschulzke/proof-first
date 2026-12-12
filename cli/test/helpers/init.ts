@@ -1,0 +1,325 @@
+// Helpers for the init tests: a plain project to set up, a way to run
+// "proof-first init" in it, and readers for what it wrote.
+//
+// Written from the criteria in proof/criteria/init.md, not from the code under test.
+
+import { execFileSync } from 'node:child_process'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
+import { afterEach, beforeEach } from 'vitest'
+import { parse } from 'yaml'
+import { main } from '../../src/cli.js'
+import { createFixture, type Fixture, key } from './fixture.js'
+
+export const SETTINGS = 'proof-first.config.json'
+export const WORKFLOW = '.github/workflows/proof-first.yml'
+export const START = '<!-- proof-first:start -->'
+export const END = '<!-- proof-first:end -->'
+/** A pin of bschulzke/proof-first. Init can't check it exists, only its form. */
+export const REF = '3f1c2a9d8b7e6f5a4c3b2a1908f7e6d5c4b3a291'
+export const OTHER_REF = '0a1b2c3d4e5f60718293a4b5c6d7e8f901234567'
+export const BASE_SHA = /\$\{\{\s*github\.event\.pull_request\.base\.sha\s*\}\}/
+export const HEAD_SHA = /\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/
+
+const made: string[] = []
+
+/** A temporary folder, removed after the test. */
+export function tempDir(prefix = 'proof-first-init-'): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  made.push(dir)
+  return dir
+}
+
+/**
+ * Gives every test its own empty home folder and global git settings, so a
+ * signing key in the developer's own git settings never leaks into a test.
+ */
+export function isolateHome(): { home: () => string } {
+  let saved: Record<string, string | undefined> = {}
+  let home = ''
+  beforeEach(() => {
+    saved = { HOME: process.env.HOME, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME }
+    home = tempDir('proof-first-home-')
+    writeFileSync(join(home, '.gitconfig'), '')
+    process.env.HOME = home
+    process.env.GIT_CONFIG_GLOBAL = join(home, '.gitconfig')
+    process.env.XDG_CONFIG_HOME = join(home, '.config')
+  })
+  afterEach(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+  return { home: () => home }
+}
+
+/** A project with one commit: a README and a source file. */
+export function project(files: Record<string, string> = {}): Fixture {
+  const fixture = createFixture()
+  made.push(fixture.dir)
+  fixture.write({ 'README.md': '# Adding\n', 'src/add.js': 'export function add(a, b) {\n  return a + b\n}\n', ...files })
+  fixture.commit('Start the project')
+  return fixture
+}
+
+export interface Ran {
+  code: number
+  stdout: string
+  stderr: string
+  /** stdout and stderr together. */
+  output: string
+}
+
+/** Runs "proof-first <argv>" in a folder. */
+export async function cli(cwd: string, ...argv: string[]): Promise<Ran> {
+  const out: string[] = []
+  const err: string[] = []
+  const code = await main(argv, { cwd, stdout: (t) => out.push(t), stderr: (t) => err.push(t) })
+  return { code, stdout: out.join(''), stderr: err.join(''), output: out.join('') + err.join('') }
+}
+
+/** Runs "proof-first init <argv>" in a folder. */
+export function runInit(cwd: string, ...argv: string[]): Promise<Ran> {
+  return cli(cwd, 'init', ...argv)
+}
+
+/** The public key file of a fixture key; its private key sits beside it. */
+export function pubFile(name: 'approver' | 'stranger' = 'approver'): string {
+  return `${key(name).file}.pub`
+}
+
+/** Options that make init succeed in a plain project. */
+export function goodArgs(extra: string[] = []): string[] {
+  return ['--test-command', 'node test/run.mjs', '--approver', pubFile(), '--ref', REF, ...extra]
+}
+
+/** An SSH key pair made with a passphrase. Returns the private key's path. */
+export function keyWithPassphrase(): string {
+  const file = join(tempDir('proof-first-key-'), 'locked')
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', 'correct horse battery', '-C', 'locked', '-f', file])
+  return file
+}
+
+/** Copies a public key to a folder of its own, with no private key beside it. */
+export function lonePublicKey(name: 'approver' | 'stranger' = 'approver'): string {
+  const file = join(tempDir('proof-first-pub-'), `${name}.pub`)
+  copyFileSync(pubFile(name), file)
+  return file
+}
+
+/** Every file in a folder except .git, with its contents. */
+export function snapshot(dir: string): Record<string, string> {
+  const files: Record<string, string> = {}
+  const walk = (folder: string) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const full = join(folder, entry.name)
+      if (entry.name === '.git' && folder === dir) continue
+      if (entry.isDirectory()) walk(full)
+      else files[relative(dir, full)] = readFileSync(full).toString('base64')
+    }
+  }
+  walk(dir)
+  return files
+}
+
+export function read(dir: string, path: string): string {
+  return readFileSync(join(dir, path), 'utf8')
+}
+
+// ---------- The workflow ----------
+
+export type Map = Record<string, unknown>
+
+export interface Step extends Map {
+  uses?: string
+  run?: string
+  with?: Map
+  env?: Map
+}
+
+export interface Job extends Map {
+  steps?: Step[]
+  env?: Map
+  permissions?: unknown
+}
+
+export interface Workflow {
+  text: string
+  doc: Map & { jobs: Record<string, Job>; env?: Map; permissions?: unknown }
+}
+
+export function readWorkflow(dir: string): Workflow {
+  const text = read(dir, WORKFLOW)
+  const doc = parse(text) as Workflow['doc']
+  if (typeof doc !== 'object' || doc === null || typeof doc.jobs !== 'object' || doc.jobs === null) {
+    throw new Error('The workflow has no jobs')
+  }
+  return { text, doc }
+}
+
+/** The workflow's triggers as a map from event name to its filters (null when none). */
+export function triggers(wf: Workflow): Map {
+  const on = wf.doc.on ?? wf.doc.true
+  if (typeof on === 'string') return { [on]: null }
+  if (Array.isArray(on)) return Object.fromEntries(on.map((e) => [String(e), null]))
+  if (typeof on === 'object' && on !== null) return on as Map
+  return {}
+}
+
+export function allSteps(wf: Workflow): { jobName: string; job: Job; step: Step; index: number }[] {
+  return Object.entries(wf.doc.jobs).flatMap(([jobName, job]) =>
+    (job.steps ?? []).map((step, index) => ({ jobName, job, step, index })),
+  )
+}
+
+/**
+ * A step's script with its environment variables filled in from the
+ * workflow's, the job's and the step's env, line continuations joined and
+ * quotes dropped, so what each command line receives can be read.
+ */
+export function resolvedRun(wf: Workflow, job: Job, step: Step): string {
+  if (typeof step.run !== 'string') return ''
+  const env: Record<string, string> = {}
+  for (const layer of [wf.doc.env, job.env, step.env]) {
+    if (layer && typeof layer === 'object') for (const [k, v] of Object.entries(layer)) env[k] = String(v)
+  }
+  let script = step.run.replace(/\\\r?\n[ \t]*/g, ' ')
+  for (const name of Object.keys(env).sort((a, b) => b.length - a.length)) {
+    const pattern = new RegExp(`\\$\\{${name}\\}|\\$${name}(?![A-Za-z0-9_])`, 'g')
+    script = script.replace(pattern, () => env[name]!)
+  }
+  return script.replace(/["']/g, '')
+}
+
+export const GATE_COMMAND = /(?:^|[\s/])(?:proof-first|bin\.js)\s+check(?=\s|$)/
+
+/** The step that runs "proof-first check", with the line that runs it. */
+export function gate(wf: Workflow) {
+  for (const s of allSteps(wf)) {
+    const lines = resolvedRun(wf, s.job, s.step).split('\n')
+    const index = lines.findIndex((l) => GATE_COMMAND.test(l))
+    if (index >= 0) {
+      const meaningful = lines.map((l) => l.trim()).filter((l) => l !== '' && !l.startsWith('#'))
+      return { ...s, line: lines[index]!.trim(), lines: meaningful }
+    }
+  }
+  return undefined
+}
+
+export function isCheckout(step: Step): boolean {
+  return typeof step.uses === 'string' && /^actions\/checkout@/.test(step.uses)
+}
+
+// ---------- Running a test command the way check does ----------
+
+/**
+ * Stand-ins for npm, npx and Vitest. npm ci "installs" a Vitest into
+ * node_modules; npx runs only an installed Vitest; Vitest writes JUnit XML
+ * only when it runs once with the JUnit reporter writing to $PROOF_FIRST_JUNIT.
+ * Every call is logged, in order, to $FAKE_LOG.
+ */
+export function fakeTools(): { bin: string; log: string } {
+  const bin = tempDir('proof-first-fake-bin-')
+  const log = join(bin, 'calls.log')
+  writeFileSync(log, '')
+  const shim = (name: string) => {
+    writeFileSync(join(bin, name), `#!/bin/sh\nexec node "${join(bin, `${name}.cjs`)}" "$@"\n`)
+    chmodSync(join(bin, name), 0o755)
+  }
+  writeFileSync(
+    join(bin, 'vitest.cjs'),
+    `const fs = require('fs')
+const args = process.argv.slice(2)
+fs.appendFileSync(process.env.FAKE_LOG, 'vitest ' + JSON.stringify(args) + '\\n')
+const positional = args.filter((a) => !a.startsWith('-'))
+const once = positional[0] === 'run' || args.includes('--run')
+if (!once || args.includes('--watch')) { console.error('vitest would watch'); process.exit(1) }
+const values = (name) => {
+  const found = []
+  args.forEach((a, i) => {
+    if (a === name) found.push(args[i + 1])
+    else if (a.startsWith(name + '=')) found.push(a.slice(name.length + 1))
+  })
+  return found
+}
+const reporters = values('--reporter').flatMap((r) => String(r).split(','))
+const outputs = [...values('--outputFile'), ...values('--outputFile.junit')]
+const target = process.env.PROOF_FIRST_JUNIT
+if (!reporters.includes('junit') || !outputs.includes(target)) { console.error('no junit report to ' + target); process.exit(1) }
+fs.writeFileSync(target, '<?xml version="1.0"?><testsuites><testsuite name="fake"><testcase name="[FAKE-1] ran through vitest"/></testsuite></testsuites>')
+`,
+  )
+  writeFileSync(
+    join(bin, 'npm.cjs'),
+    `const fs = require('fs')
+const path = require('path')
+const { spawnSync } = require('child_process')
+const args = process.argv.slice(2)
+fs.appendFileSync(process.env.FAKE_LOG, 'npm ' + JSON.stringify(args) + '\\n')
+const positional = args.filter((a) => !a.startsWith('-'))
+const command = positional[0]
+if (command === 'ci' || command === 'clean-install') {
+  if (!fs.existsSync('package-lock.json')) { console.error('npm ci needs package-lock.json'); process.exit(1) }
+  fs.mkdirSync('node_modules/.bin', { recursive: true })
+  fs.writeFileSync('node_modules/.bin/vitest', '#!/bin/sh\\nexec node "' + path.join(__dirname, 'vitest.cjs') + '" "$@"\\n', { mode: 0o755 })
+  process.exit(0)
+}
+if (command === 'exec' || command === 'x') {
+  const rest = args.slice(args.indexOf(command) + 1).filter((a) => a !== '--')
+  const at = rest.findIndex((a) => !a.startsWith('-'))
+  if (rest[at] !== 'vitest' || !fs.existsSync('node_modules/.bin/vitest')) process.exit(1)
+  process.exit(spawnSync('node_modules/.bin/vitest', rest.slice(at + 1), { stdio: 'inherit' }).status ?? 1)
+}
+process.exit(1)
+`,
+  )
+  writeFileSync(
+    join(bin, 'npx.cjs'),
+    `const fs = require('fs')
+const { spawnSync } = require('child_process')
+const args = process.argv.slice(2)
+fs.appendFileSync(process.env.FAKE_LOG, 'npx ' + JSON.stringify(args) + '\\n')
+const rest = args.filter((a) => a !== '--')
+const at = rest.findIndex((a) => !a.startsWith('-'))
+if (rest[at] !== 'vitest') process.exit(1)
+// Without an installed Vitest a real npx would download whatever version is newest.
+if (!fs.existsSync('node_modules/.bin/vitest')) { console.error('vitest is not installed'); process.exit(1) }
+process.exit(spawnSync('node_modules/.bin/vitest', rest.slice(at + 1), { stdio: 'inherit' }).status ?? 1)
+`,
+  )
+  for (const name of ['npm', 'npx', 'vitest']) shim(name)
+  return { bin, log }
+}
+
+/** Writes exactly the files of a commit into a new folder, as check does. */
+export function bareCopy(fixture: Fixture, ref = 'HEAD'): string {
+  const copy = tempDir('proof-first-copy-')
+  const archive = execFileSync('git', ['archive', '--format=tar', ref], { cwd: fixture.dir })
+  execFileSync('tar', ['-x', '-C', copy], { input: archive })
+  return copy
+}
+
+/** Runs a test command in a folder the way check does: through the shell, with $PROOF_FIRST_JUNIT set. */
+export function runTestCommand(command: string, cwd: string, tools: { bin: string; log: string }) {
+  const outDir = join(tempDir('proof-first-results-'), 'results here')
+  mkdirSync(outDir)
+  const results = join(outDir, 'junit.xml')
+  let status = 0
+  try {
+    execFileSync('sh', ['-c', command], {
+      cwd,
+      env: { ...process.env, PATH: `${tools.bin}:${process.env.PATH}`, PROOF_FIRST_JUNIT: results, FAKE_LOG: tools.log },
+      stdio: 'pipe',
+    })
+  } catch (error) {
+    status = (error as { status?: number }).status ?? 1
+  }
+  return {
+    status,
+    results: existsSync(results) ? readFileSync(results, 'utf8') : null,
+    calls: readFileSync(tools.log, 'utf8').trim().split('\n').filter(Boolean),
+  }
+}
