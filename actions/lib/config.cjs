@@ -21,8 +21,7 @@ const ALWAYS_PROTECTED = ['.github/', '.claude/', 'CLAUDE.md', 'AGENTS.md', CONF
 const DEFAULTS = {
   defaultBranch: 'main',
   protectedPaths: [],
-  tests: { paths: ['tests/'], specs: ['tests/**'], ignore: ['**/package.json', '**/package-lock.json'] },
-  adversary: { reports: 'docs/adversary/', minAttempts: 1 },
+  tests: { paths: ['tests/'] },
   mutation: null,
   renovate: null,
 }
@@ -76,17 +75,11 @@ function normalize(raw) {
   if (!isStringList(cfg.protectedPaths)) fail('"protectedPaths" must be a list of globs.')
 
   const tests = { ...DEFAULTS.tests, ...(raw.tests ?? {}) }
-  for (const key of ['paths', 'specs', 'ignore']) {
-    if (!Array.isArray(tests[key]) || !tests[key].every((s) => typeof s === 'string' && s.trim() !== '')) fail(`"tests.${key}" must be a list of globs.`)
-  }
+  const unknownTests = Object.keys(tests).filter((k) => !(k in DEFAULTS.tests))
+  if (unknownTests.length > 0) fail(`unknown setting(s): ${unknownTests.map((k) => `tests.${k}`).join(', ')}.`)
+  if (!isStringList(tests.paths)) fail('"tests.paths" must be a list of globs.')
   if (tests.paths.length === 0) fail('"tests.paths" must name at least one folder or glob: the tests the owner approves.')
-  if (tests.specs.length === 0) fail('"tests.specs" must name at least one glob.')
   cfg.tests = tests
-
-  const adversary = { ...DEFAULTS.adversary, ...(raw.adversary ?? {}) }
-  if (typeof adversary.reports !== 'string' || !adversary.reports.endsWith('/')) fail('"adversary.reports" must be a folder ending in "/".')
-  if (!Number.isInteger(adversary.minAttempts) || adversary.minAttempts < 1) fail('"adversary.minAttempts" must be a whole number, at least 1.')
-  cfg.adversary = adversary
 
   if (cfg.mutation !== null) {
     const m = cfg.mutation
@@ -105,7 +98,7 @@ function normalize(raw) {
 
 /** Every protected glob: the fixed ones, the project's own, and the approved tests. */
 function protectedGlobs(cfg) {
-  return [...new Set([...ALWAYS_PROTECTED, ...cfg.protectedPaths, ...cfg.tests.paths, cfg.adversary.reports])]
+  return [...new Set([...ALWAYS_PROTECTED, ...cfg.protectedPaths, ...cfg.tests.paths])]
 }
 
 function parse(text) {

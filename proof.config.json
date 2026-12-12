@@ -16,11 +16,6 @@
       "actions/**/*.test.*",
       "scripts/*.test.mjs",
       "cli/test/"
-    ],
-    "specs": [
-      "actions/**/*.test.*",
-      "scripts/*.test.mjs",
-      "cli/test/"
     ]
   }
 }

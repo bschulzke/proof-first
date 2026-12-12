@@ -25,7 +25,6 @@ describe('normalize', () => {
     const cfg = config.normalize({})
     assert.equal(cfg.defaultBranch, 'main')
     assert.deepEqual(cfg.tests.paths, ['tests/'])
-    assert.equal(cfg.adversary.reports, 'docs/adversary/')
     assert.equal(cfg.mutation, null)
     assert.equal(cfg.renovate, null)
   })
@@ -38,7 +37,8 @@ describe('normalize', () => {
     assert.throws(() => config.normalize({ tests: { paths: [] } }), /tests\.paths/)
     assert.throws(() => config.normalize({ mutation: { report: 'r.json', threshold: 120 } }), /threshold/)
     assert.throws(() => config.normalize({ mutation: { threshold: 80 } }), /mutation\.report/)
-    assert.throws(() => config.normalize({ adversary: { reports: 'docs/adversary' } }), /ending in/)
+    assert.throws(() => config.normalize({ adversary: { reports: 'docs/adversary/' } }), /unknown setting\(s\): adversary/)
+    assert.throws(() => config.normalize({ tests: { paths: ['tests/'], specs: ['tests/**'] } }), /unknown setting\(s\): tests\.specs/)
     assert.throws(() => config.normalize({ defaultBranch: 'main; rm -rf /' }), /defaultBranch/)
   })
 
@@ -47,7 +47,7 @@ describe('normalize', () => {
   })
 })
 
-test('protected globs always include CI, the rules for agents, the config, the tests and the reports', () => {
+test('protected globs always include CI, the rules for agents, the config, and the tests', () => {
   const globs = config.protectedGlobs(config.normalize({ tests: { paths: ['test/'] }, protectedPaths: ['Dockerfile'] }))
-  for (const g of ['.github/', '.claude/', 'CLAUDE.md', 'proof.config.json', 'test/', 'docs/adversary/', 'Dockerfile']) assert.ok(globs.includes(g), g)
+  for (const g of ['.github/', '.claude/', 'CLAUDE.md', 'proof.config.json', 'test/', 'Dockerfile']) assert.ok(globs.includes(g), g)
 })

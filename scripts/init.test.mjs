@@ -13,7 +13,6 @@ test('copies every template file with the shared checks pinned and no placeholde
   assert.ok(r.written.includes('proof.config.json'))
   assert.ok(r.written.includes('.github/workflows/verification-guard.yml'))
   for (const f of listFiles(dir)) assert.doesNotMatch(fs.readFileSync(path.join(dir, f), 'utf8'), /__TEMPLATE_/, f)
-  assert.match(fs.readFileSync(path.join(dir, '.github/workflows/proof-checks.yml'), 'utf8'), /owner\/proof-template\/actions\/adversary-report@c{40} # v1/)
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'proof.config.json'), 'utf8')).defaultBranch, 'master')
 })
 
