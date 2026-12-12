@@ -79,6 +79,26 @@ describe('the terminal', () => {
     await expect(answer).resolves.toBeNull()
   })
 
+  it('[TERM-1] a line that ends partway, with no line ending, is no answer', async () => {
+    const p = proc()
+    const answer = processIo(p.process).terminal!.ask('Branch? ')
+    p.stdin.write('add')
+    await settle()
+    p.stdin.end()
+    await expect(answer).resolves.toBeNull()
+  })
+
+  it('[TERM-1] reads up to the end of a line that arrives in pieces', async () => {
+    const p = proc()
+    const answer = processIo(p.process).terminal!.ask('Branch? ')
+    p.stdin.write('add-')
+    await settle()
+    p.stdin.write('num')
+    await settle()
+    p.stdin.write('bers\n')
+    await expect(answer).resolves.toBe('add-numbers')
+  })
+
   it('[TERM-1] asks again and reads the next line', async () => {
     const p = proc()
     const terminal = processIo(p.process).terminal!

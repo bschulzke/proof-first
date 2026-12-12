@@ -4,7 +4,7 @@
 // "claude" on PATH runs the sessions. Written from proof/criteria/loop.md.
 
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, fstatSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { main } from '../src/cli.js'
@@ -56,6 +56,18 @@ interface EditorCall {
   argv: string[]
   file: string
   before: string
+  /** What the editor's stdin, stdout and stderr are, as device, inode and rdev. */
+  stdio: (string | null)[]
+}
+
+/** What one of this process's standard streams is, as the fake editor records it. */
+function identity(fd: number): string | null {
+  try {
+    const s = fstatSync(fd)
+    return `${s.dev}:${s.ino}:${s.rdev}`
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -72,7 +84,8 @@ function fakeEditor(options: { type?: string; replace?: string; exit?: number; a
     `const fs = require('node:fs')
 const file = process.argv[process.argv.length - 1]
 const before = fs.readFileSync(file, 'utf8')
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), file, before }) + '\\n')
+const stdio = [0, 1, 2].map((fd) => { try { const s = fs.fstatSync(fd); return s.dev + ':' + s.ino + ':' + s.rdev } catch { return null } })
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), file, before, stdio }) + '\\n')
 const exit = ${options.exit ?? 0}
 if (exit !== 0) process.exit(exit)
 const replace = ${JSON.stringify(options.replace ?? null)}
@@ -215,6 +228,34 @@ describe('the branch question', () => {
     expect(p.git('branch', '--show-current')).toBe('subtract-feature')
   })
 
+  it("[ASK-1] a default whose branch already exists is named and asked again", async () => {
+    fakeClaude()
+    const editor = fakeEditor()
+    const p = project(editor)
+    p.git('checkout', '-q', '-b', 'subtract-feature')
+    p.git('branch', 'proof-first/subtract-feature')
+    const t = fakeTerminal('', 'add-numbers')
+    const ran = await cli(p.dir, t.terminal)
+    expect(ran.code).toBe(0)
+    expect(t.asked).toHaveLength(2)
+    expect(ran.stderr).toContain('proof-first/subtract-feature')
+    expect(branches(p)).toEqual(['proof-first/add-numbers', 'proof-first/subtract-feature'])
+  })
+
+  it("[ASK-1] on a proof-first branch, the default isn't prefixed again", async () => {
+    const claude = fakeClaude()
+    const editor = fakeEditor()
+    const p = project(editor)
+    p.git('checkout', '-q', '-b', 'proof-first/add-numbers')
+    const t = fakeTerminal('', null)
+    const ran = await cli(p.dir, t.terminal)
+    expect(t.asked.join('\n')).not.toContain('proof-first/proof-first')
+    expect(ran.code).toBe(2)
+    expect(t.asked).toHaveLength(2)
+    expect(branches(p)).toEqual(['proof-first/add-numbers'])
+    expect(claude.calls()).toEqual([])
+  })
+
   it('[ASK-1] a typed name wins over the default', async () => {
     fakeClaude()
     const editor = fakeEditor()
@@ -263,7 +304,7 @@ describe('the branch question', () => {
     expect(branches(p)).toEqual([branch])
   })
 
-  it.each(['bad..name', 'has space', 'ends-with.lock'])("[ASK-1] a name git can't use (%s) is named and asked again", async (bad) => {
+  it.each(['bad..name', 'has space', 'ends-with.lock', 'fix:colon', 'a~1', 'ask?'])("[ASK-1] a name git can't use (%s) is named and asked again", async (bad) => {
     fakeClaude()
     const editor = fakeEditor()
     const p = project(editor)
@@ -399,6 +440,16 @@ describe('the spec in the editor', () => {
     expect(call.argv[call.argv.length - 1]).toBe(call.file)
   })
 
+  it("[ASK-2] the editor gets proof-first's own standard input, output and error", async () => {
+    fakeClaude()
+    const editor = fakeEditor()
+    const p = project(editor)
+    const ran = await cli(p.dir, fakeTerminal('add-numbers').terminal)
+    expect(ran.code).toBe(0)
+    expect(editor.calls()).toHaveLength(1)
+    expect(editor.calls()[0]!.stdio).toEqual([0, 1, 2].map(identity))
+  })
+
   it('[ASK-2] the spec is the text above the scissors line, as written, headings included', async () => {
     const claude = fakeClaude()
     const editor = fakeEditor({ type: TYPED })
@@ -481,4 +532,22 @@ describe('the spec in the editor', () => {
     expect(readFileSync(file, 'utf8')).toContain('Keep this spec V7M.')
     expect(ran.output).toContain(file)
   })
+
+  it('[ASK-2] each run writes a new file, so a spec kept from an earlier run is never overwritten', async () => {
+    const editor = fakeEditor({ type: 'First spec J5D.\n' })
+    const p = project(editor)
+    fakeClaude({ exit: 1 })
+    expect((await cli(p.dir, fakeTerminal('add-numbers').terminal)).code).toBe(2)
+    expect(editor.calls()).toHaveLength(1)
+    const kept = editor.calls()[0]!.file
+    p.git('branch', '-D', 'proof-first/add-numbers')
+    fakeClaude()
+    expect((await cli(p.dir, fakeTerminal('add-numbers').terminal)).code).toBe(0)
+    const calls = editor.calls()
+    expect(calls).toHaveLength(2)
+    expect(calls[1]!.file).not.toBe(kept)
+    expect(calls[1]!.before).not.toContain('J5D')
+    expect(readFileSync(kept, 'utf8')).toContain('First spec J5D.')
+  })
 })
+
