@@ -24,7 +24,9 @@ jobs:
           node-version: 20
       - name: Unit and end-to-end tests
         # Name the files: newer Node versions would also pick up cli/'s TypeScript tests.
-        run: node --test $(find actions scripts -name '*.test.*' | sort)
+        # NUL-separated so no file name is split or globbed; bash's pipefail fails the step if find does.
+        shell: bash
+        run: find actions scripts -name '*.test.*' -print0 | sort -z | xargs -0 node --test
       - name: Every proof.config.json in this repo is valid
         run: node -e "for (const f of ['proof.config.json', 'template/proof.config.json']) require('./actions/lib/config.cjs').loadFile(f)"
 
