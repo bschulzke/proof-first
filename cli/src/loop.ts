@@ -3,13 +3,15 @@
 // Criteria: proof/criteria/loop.md. Stubs until it's built.
 
 import type { Io } from './cli.js'
-import type { AgentAdapter } from './types.js'
+import type { AgentAdapter, PermissionMode } from './types.js'
 
 export interface LoopOptions extends Io {
   /** The spec file, relative to cwd or absolute. */
   spec: string
   /** Runs the role sessions. */
   agent: AgentAdapter
+  /** The permission mode every session runs with. Defaults to acceptEdits (PERM-1). */
+  permissionMode?: PermissionMode
 }
 
 /** Runs the loop. Resolves to the exit code. */

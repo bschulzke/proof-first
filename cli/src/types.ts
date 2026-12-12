@@ -83,6 +83,10 @@ export interface MutationResult {
 /** The roles the loop runs as agent sessions. */
 export type Role = 'test-writer' | 'cheater'
 
+/** Claude Code's permission modes (PERM-1). */
+export const PERMISSION_MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan'] as const
+export type PermissionMode = (typeof PERMISSION_MODES)[number]
+
 /** One agent session the loop asks an adapter to run. */
 export interface Session {
   role: Role
@@ -94,6 +98,10 @@ export interface Session {
   task: string
   /** Where the session writes its report. Outside dir. */
   report: string
+  /** The permission mode the session runs with (PERM-1). */
+  permissionMode: PermissionMode
+  /** The project's test command, from the settings at the start commit, which the session may run. */
+  testCommand: string
 }
 
 /** Runs agent sessions for the loop. */

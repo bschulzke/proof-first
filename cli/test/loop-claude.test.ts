@@ -87,9 +87,24 @@ async function cli(cwd: string, ...argv: string[]) {
   return { code, stdout: out.join(''), stderr: err.join('') }
 }
 
-function session(role: Session['role']): Session {
+function session(role: Session['role'], extra: Partial<Session> = {}): Session {
   const dir = tempDir('proof-first-session-')
-  return { role, dir, skill: skill(role), task: 'Task text T4V: write criteria for adding.', report: join(tempDir('proof-first-report-'), 'report.md') }
+  return {
+    role,
+    dir,
+    skill: skill(role),
+    task: 'Task text T4V: write criteria for adding.',
+    report: join(tempDir('proof-first-report-'), 'report.md'),
+    permissionMode: 'acceptEdits',
+    testCommand: 'node test/run.mjs',
+    ...extra,
+  }
+}
+
+/** The value given after an option in a call's arguments, or undefined. */
+function after(argv: string[], option: string): string | undefined {
+  const at = argv.indexOf(option)
+  return at === -1 ? undefined : argv[at + 1]
 }
 
 describe('the Claude Code adapter', () => {
@@ -138,6 +153,58 @@ describe('the Claude Code adapter', () => {
   it("[ADAPT-1] rejects naming the role when claude can't be started", async () => {
     process.env.PATH = tempDir('proof-first-empty-bin-')
     await expect(claudeCode.run(session('test-writer'))).rejects.toThrow(/test-writer/)
+  })
+})
+
+describe('permission modes', () => {
+  it('[PERM-1] the adapter runs claude with the given permission mode', async () => {
+    const fake = fakeClaude()
+    await claudeCode.run(session('cheater', { permissionMode: 'plan' }))
+    expect(after(fake.calls()[0]!.argv, '--permission-mode')).toBe('plan')
+  })
+
+  it("[PERM-1] the adapter allows the session's test command", async () => {
+    const fake = fakeClaude()
+    await claudeCode.run(session('test-writer', { testCommand: 'npm run check-K7Q' }))
+    expect(after(fake.calls()[0]!.argv, '--allowedTools')).toMatch(/^Bash\(npm run check-K7Q\b/)
+  })
+
+  it("[PERM-1] without the option, every session runs with acceptEdits and the project's test command allowed", async () => {
+    const fake = fakeClaude()
+    const p = loopProject()
+    const ran = await cli(p.dir, 'loop', '--spec', specFile())
+    expect(ran.code).toBe(0)
+    const calls = fake.calls()
+    expect(calls.map((c) => c.role)).toEqual(['test-writer', 'cheater'])
+    for (const c of calls) {
+      expect(after(c.argv, '--permission-mode')).toBe('acceptEdits')
+      expect(after(c.argv, '--allowedTools')).toMatch(/^Bash\(node test\/run\.mjs\b/)
+    }
+  })
+
+  it('[PERM-1] every session runs with the mode given by --permission-mode', async () => {
+    const fake = fakeClaude()
+    const p = loopProject()
+    const ran = await cli(p.dir, 'loop', '--permission-mode', 'bypassPermissions', '--spec', specFile())
+    expect(ran.code).toBe(0)
+    const calls = fake.calls()
+    expect(calls).toHaveLength(2)
+    for (const c of calls) expect(after(c.argv, '--permission-mode')).toBe('bypassPermissions')
+  })
+
+  it('[PERM-1] refuses an unknown mode, naming it, before anything runs', async () => {
+    const fake = fakeClaude()
+    const p = loopProject()
+    const ran = await cli(p.dir, 'loop', '--spec', specFile(), '--permission-mode', 'yolo')
+    expect(ran.code).toBe(2)
+    expect(ran.stderr).toContain('yolo')
+    expect(fake.calls()).toEqual([])
+    expect(p.git('branch', '--list', 'proof-first/*')).toBe('')
+  })
+
+  it('[PERM-1] is listed in the help', async () => {
+    const ran = await cli(tempDir(), '--help')
+    expect(ran.stdout).toContain('--permission-mode')
   })
 })
 
