@@ -154,7 +154,9 @@ mode, or when `--spec` is given.
 After the branch name, the loop opens the editor `git commit` would use,
 as `git var GIT_EDITOR` names it (`GIT_EDITOR`, then `core.editor`, then
 `VISUAL`, then `EDITOR`), run the way git runs it, so an editor command
-with arguments such as `code --wait` works. It opens a new file whose name
+with arguments such as `code --wait` works. The editor gets proof-first's
+own standard input, output and error, so a terminal editor like `vim`
+works. It opens a new file whose name
 ends in `.md`, outside the working tree. The file starts with an empty
 line, then this line, and under it a short note naming the branch:
 
