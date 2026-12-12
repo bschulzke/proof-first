@@ -1,9 +1,6 @@
 #!/usr/bin/env node
+// Wires the CLI to this process. Protected, so the terminal can't be left unwired (TERM-1).
 import { main } from './cli.js'
+import { processIo } from './terminal.js'
 
-const code = await main(process.argv.slice(2), {
-  cwd: process.cwd(),
-  stdout: (text) => process.stdout.write(text),
-  stderr: (text) => process.stderr.write(text),
-})
-process.exitCode = code
+process.exitCode = await main(process.argv.slice(2), processIo(process))
