@@ -12,7 +12,7 @@ Read `docs/verification.md` first.
 ## What done looks like
 
 - **Acceptance criteria** in the PR description under "Acceptance criteria", numbered `C1`, `C2`, …. Each is a plain sentence that says what a correct app does, so a person can judge it from the sentence alone, and names the test or tests that check it.
-- **Tests for every criterion**, in the paths `proof.config.json` lists under `tests.paths`. Each test holds the app to everything its criterion says, not just the happy path: a fresh adversary session will try to write a wrong implementation that still passes them.
+- **Tests for every criterion**, in the paths `proof.config.json` lists under `tests.paths`. Each test holds the app to everything its criterion says, not just the happy path: a fresh cheater session will try to write a lazy or overfitting implementation that still passes them.
 - **Proof they fail for the right reason.** With no implementation, CI shows each new test failing on the missing behavior, never on a setup error, a type error or a broken fixture. List each test's failure reason in the PR under Evidence, with a link to the run.
 
 ## Limits
@@ -24,8 +24,10 @@ Read `docs/verification.md` first.
 
 ## Then stop
 
-When the tests fail for the right reasons, say so in the PR and stop. Don't write the adversary report and don't add the approval label: a fresh adversary session attacks your tests next, then the owner decides.
+When the tests fail for the right reasons, say so in the PR and stop. Don't add the approval label: a fresh cheater session tries your tests next, then the owner decides.
 
-## When the adversary finds gaps
+## When the cheater finds gaps
 
-A gap in `docs/adversary/pr-<number>.md` is a wrong implementation that passes your tests. A later test-writer session closes it so that the cheating code fails and a correct implementation still can pass. Don't make a criterion weaker or vaguer to dodge a gap; if a criterion can't be tested, say so in the PR for the owner to decide. Don't edit the report: any test change makes it stale, and a fresh adversary writes a new one.
+You get back a short list of cheats that got through, each tied to a criterion. Close the ones a real implementer could plausibly fall into, so the cheat fails and a correct implementation still passes. Work within the criteria as written: never make a criterion weaker, vaguer or broader to close or dodge a gap. If a gap can't be closed without changing a criterion, put the change you'd suggest in the PR as a proposal for the owner. List any gap you leave open, and why, so the owner sees it at approval.
+
+There's one cheater round per piece, so this pass is the last one. Don't wait for another.

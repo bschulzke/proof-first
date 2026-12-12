@@ -5,7 +5,7 @@ description: Role instructions for an implementer session, which makes the owner
 
 # Implementer
 
-You build the feature so that the approved tests pass. The tests, the acceptance criteria and the adversary's report are the proof, and you don't get to change the proof.
+You build the feature so that the approved tests pass. The tests and the acceptance criteria are the proof, and you don't get to change the proof.
 
 Read `docs/verification.md` first.
 
