@@ -1,21 +1,22 @@
 // The loop command as the developer runs it: options through "proof-first
-// loop", and sessions run by Claude Code. A fake "claude" on PATH stands in
-// for Claude Code, so no model runs. Written from proof/criteria/loop.md.
+// loop", and sessions run by Claude Code through the Agent SDK. A fake
+// query() stands in for Claude Code, so no model runs. Written from
+// proof/criteria/loop.md.
 
 import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { claudeCode } from '../src/claude.js'
 import { main } from '../src/cli.js'
-import { claudeCode } from '../src/loop.js'
-import type { Session } from '../src/types.js'
-import { fakeClaude } from './helpers/claude.js'
+import type { Io, Session, Terminal } from '../src/types.js'
+import { assistant, fakeClaude, fakeDeps } from './helpers/claude.js'
 import { CRITERIA } from './helpers/fixture.js'
-import { filesIn, loopProject, skill, specFile, tempDir } from './helpers/loop.js'
+import { fakeTerminal, filesIn, loopProject, skill, specFile, tempDir } from './helpers/loop.js'
 
 async function cli(cwd: string, ...argv: string[]) {
   const out: string[] = []
   const err: string[] = []
-  const code = await main(argv, { cwd, stdout: (t) => out.push(t), stderr: (t) => err.push(t) })
+  const code = await main(argv, { cwd, stdout: (t) => out.push(t), stderr: (t) => err.push(t) }, fakeDeps())
   return { code, stdout: out.join(''), stderr: err.join('') }
 }
 
@@ -33,29 +34,28 @@ function session(role: Session['role'], extra: Partial<Session> = {}): Session {
   }
 }
 
-/** The value given after an option in a call's arguments, or undefined. */
-function after(argv: string[], option: string): string | undefined {
-  const at = argv.indexOf(option)
-  return at === -1 ? undefined : argv[at + 1]
+/** An adapter on the fake query, with what it writes to stderr kept. */
+function adapter(fake: ReturnType<typeof fakeClaude>, terminal?: Terminal) {
+  const err: string[] = []
+  const io: Io = { cwd: tempDir(), stdout: () => {}, stderr: (t) => err.push(t), ...(terminal ? { terminal } : {}) }
+  return { agent: claudeCode(io, fake.query), stderr: () => err.join('') }
 }
 
 describe('the Claude Code adapter', () => {
-  it('[ADAPT-1] runs claude from PATH with -p, in the session folder', async () => {
+  it('[ADAPT-1] runs a session in the session folder', async () => {
     const fake = fakeClaude()
     const s = session('test-writer')
-    await claudeCode.run(s)
+    await adapter(fake).agent.run(s)
     const calls = fake.calls()
     expect(calls.length).toBe(1)
-    expect(calls[0]!.argv).toContain('-p')
     expect(realpathSync(calls[0]!.cwd)).toBe(realpathSync(s.dir))
   })
 
   it("[ADAPT-1] puts the role's skill, the task and the report path in the prompt", async () => {
     const fake = fakeClaude()
     const s = session('cheater')
-    await claudeCode.run(s)
-    const call = fake.calls()[0]!
-    const prompt = call.argv.join('\n') + '\n' + call.stdin
+    await adapter(fake).agent.run(s)
+    const prompt = fake.calls()[0]!.prompt
     expect(prompt).toContain(s.skill)
     expect(prompt).toContain(s.task)
     expect(prompt).toContain(s.report)
@@ -64,65 +64,204 @@ describe('the Claude Code adapter', () => {
   it.each(['test-writer', 'cheater'] as const)('[ADAPT-1] sets PROOF_FIRST_ROLE and PROOF_FIRST_REPORT for the %s', async (role) => {
     const fake = fakeClaude()
     const s = session(role)
-    await claudeCode.run(s)
+    await adapter(fake).agent.run(s)
     const call = fake.calls()[0]!
     expect(call.role).toBe(role)
     expect(call.report).toBe(s.report)
   })
 
-  it('[ADAPT-1] waits for claude to finish before resolving', async () => {
-    fakeClaude()
+  it('[ADAPT-1] waits for the session to end before resolving', async () => {
+    const fake = fakeClaude()
     const s = session('cheater')
-    await claudeCode.run(s)
+    await adapter(fake).agent.run(s)
     expect(readFileSync(s.report, 'utf8')).toBe('Nothing got through.\n')
   })
 
-  it('[ADAPT-1] rejects naming the role when claude exits with another code', async () => {
-    fakeClaude({ exit: 3 })
-    await expect(claudeCode.run(session('cheater'))).rejects.toThrow(/cheater/)
-  })
-
-  it('[ADAPT-1] runs claude with JSON output and the report folder added', async () => {
+  it("[ADAPT-1] adds the report's folder to the session's directories", async () => {
     const fake = fakeClaude()
     const s = session('test-writer')
-    await claudeCode.run(s)
-    const argv = fake.calls()[0]!.argv
-    expect(after(argv, '--output-format')).toBe('json')
-    expect(after(argv, '--add-dir')).toBe(dirname(s.report))
+    await adapter(fake).agent.run(s)
+    expect(fake.calls()[0]!.options.additionalDirectories).toEqual([dirname(s.report)])
   })
 
-  it("[ADAPT-1] rejects naming the role and giving claude's message when the session ended in an error", async () => {
-    fakeClaude({ isError: true, result: 'Authentication error Q8Z' })
-    const failed = claudeCode.run(session('test-writer'))
+  it("[ADAPT-1] rejects naming the role and giving Claude Code's message when it can't run", async () => {
+    const failed = adapter(fakeClaude({ fail: 'Claude Code not found D6R' })).agent.run(session('cheater'))
+    await expect(failed).rejects.toThrow(/cheater/)
+    await expect(failed).rejects.toThrow(/Claude Code not found D6R/)
+  })
+
+  it('[ADAPT-1] rejects naming the role when the session ends without a result', async () => {
+    await expect(adapter(fakeClaude({ noResult: true })).agent.run(session('cheater'))).rejects.toThrow(/cheater/)
+  })
+
+  it("[ADAPT-1] rejects naming the role and giving Claude Code's message when the session ended in an error", async () => {
+    const failed = adapter(fakeClaude({ isError: true, result: 'Authentication error Q8Z' })).agent.run(session('test-writer'))
     await expect(failed).rejects.toThrow(/test-writer/)
     await expect(failed).rejects.toThrow(/Authentication error Q8Z/)
   })
 
   it('[ADAPT-1] keeps the last message and the refused tool uses', async () => {
-    fakeClaude({ result: 'I stopped here W3K.', denied: [{ tool_name: 'Write', tool_input: { file_path: '/far/away/R5N.md', content: 'x' } }] })
-    const end = await claudeCode.run(session('test-writer'))
+    const fake = fakeClaude({ result: 'I stopped here W3K.', denied: [{ tool_name: 'Write', tool_input: { file_path: '/far/away/R5N.md', content: 'x' } }] })
+    const end = await adapter(fake).agent.run(session('test-writer'))
     expect(end?.message).toBe('I stopped here W3K.')
     expect(end?.refused?.join('\n')).toContain('Write')
     expect(end?.refused?.join('\n')).toContain('/far/away/R5N.md')
   })
+})
 
-  it("[ADAPT-1] rejects naming the role when claude can't be started", async () => {
-    process.env.PATH = tempDir('proof-first-empty-bin-')
-    await expect(claudeCode.run(session('test-writer'))).rejects.toThrow(/test-writer/)
+describe('the live view', () => {
+  it('[LIVE-1] shows what the session says, its thinking and its tool uses, with the role', async () => {
+    const fake = fakeClaude({
+      messages: [
+        assistant([
+          { type: 'thinking', thinking: 'Weighing the edge cases J7L.' },
+          { type: 'text', text: 'Writing the criteria now F2X.' },
+          { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'node test/run.mjs --grep V9C' } },
+          { type: 'tool_use', id: 't2', name: 'Write', input: { file_path: 'proof/criteria/K3M.md', content: 'x' } },
+        ]),
+      ],
+    })
+    const a = adapter(fake)
+    await a.agent.run(session('test-writer'))
+    const lines = a.stderr().split('\n')
+    for (const bit of ['Weighing the edge cases J7L.', 'Writing the criteria now F2X.', 'node test/run.mjs --grep V9C', 'proof/criteria/K3M.md']) {
+      const line = lines.find((l) => l.includes(bit))
+      expect(line, bit).toBeDefined()
+      expect(line!.startsWith('[test-writer]')).toBe(true)
+    }
+    expect(lines.find((l) => l.includes('node test/run.mjs --grep V9C'))).toContain('Bash')
+  })
+
+  it("[LIVE-1] starts every line of a message with the role", async () => {
+    const fake = fakeClaude({ messages: [assistant([{ type: 'text', text: 'First line B1Q\nSecond line B2Q' }])] })
+    const a = adapter(fake)
+    await a.agent.run(session('cheater'))
+    expect(a.stderr()).toContain('[cheater] First line B1Q\n')
+    expect(a.stderr()).toContain('[cheater] Second line B2Q\n')
+  })
+
+  it("[LIVE-1] doesn't show a subagent's work", async () => {
+    const fake = fakeClaude({ messages: [assistant([{ type: 'text', text: 'Inside a subagent Z5W' }], 'parent-tool')] })
+    const a = adapter(fake)
+    await a.agent.run(session('cheater'))
+    expect(a.stderr()).not.toContain('Z5W')
+  })
+
+  it('[LIVE-1] the loop shows sessions as they work', async () => {
+    fakeClaude({ messages: [assistant([{ type: 'text', text: 'Live from the session P8S' }])] })
+    const p = loopProject()
+    const ran = await cli(p.dir, '--spec', specFile())
+    expect(ran.code).toBe(0)
+    expect(ran.stderr).toContain('[test-writer] Live from the session P8S')
+    expect(ran.stderr).toContain('[cheater] Live from the session P8S')
+  })
+})
+
+describe('permission requests', () => {
+  const ask = { tool: 'Bash', input: { command: 'npm install left-pad-G4H' }, title: 'Claude wants to run npm install left-pad-G4H' }
+
+  it.each(['y', 'Y', 'yes', 'YES'])('[ASK-1] "%s" allows the request', async (answer) => {
+    const fake = fakeClaude({ asks: [ask] })
+    const t = fakeTerminal(answer)
+    await adapter(fake, t.terminal).agent.run(session('test-writer'))
+    expect(fake.calls()[0]!.answers).toEqual([expect.objectContaining({ behavior: 'allow' })])
+  })
+
+  it.each([['n'], [''], ['sure'], [null]])('[ASK-1] %j refuses it and tells the session the developer said no', async (answer) => {
+    const fake = fakeClaude({ asks: [ask] })
+    const t = fakeTerminal(answer)
+    await adapter(fake, t.terminal).agent.run(session('test-writer'))
+    const [given] = fake.calls()[0]!.answers
+    expect(given?.behavior).toBe('deny')
+    expect(given?.behavior === 'deny' && given.message).toMatch(/developer said no/i)
+  })
+
+  it('[ASK-1] shows the request with the role and asks Allow? [y/N]', async () => {
+    const fake = fakeClaude({ asks: [{ ...ask, decisionReason: 'Not in the allowed tools N2B' }] })
+    const t = fakeTerminal('n')
+    const a = adapter(fake, t.terminal)
+    await a.agent.run(session('cheater'))
+    const shown = a.stderr().split('\n').filter((l) => l.includes('left-pad-G4H'))
+    expect(shown.length).toBeGreaterThan(0)
+    expect(shown.every((l) => l.startsWith('[cheater]'))).toBe(true)
+    expect(a.stderr()).toContain('Not in the allowed tools N2B')
+    expect(t.asked).toHaveLength(1)
+    expect(t.asked[0]).toMatch(/^\[cheater\].*Allow\? \[y\/N\] $/)
+  })
+
+  it('[ASK-1] names the tool and what it would do when Claude Code gives no title', async () => {
+    const fake = fakeClaude({ asks: [{ tool: 'Write', input: { file_path: '/etc/Q1D.conf', content: 'x' } }] })
+    const a = adapter(fake, fakeTerminal('n').terminal)
+    await a.agent.run(session('test-writer'))
+    const line = a.stderr().split('\n').find((l) => l.includes('/etc/Q1D.conf'))
+    expect(line).toContain('Write')
+  })
+
+  it('[ASK-1] asks one request at a time', async () => {
+    const fake = fakeClaude({ asks: [ask] })
+    const order: string[] = []
+    let release: (() => void) | undefined
+    const terminal: Terminal = {
+      async ask(question) {
+        order.push(`start ${question}`)
+        await new Promise<void>((r) => (release === undefined ? (release = r) : r()))
+        order.push('end')
+        return 'n'
+      },
+    }
+    const a = adapter(fake, terminal)
+    const first = a.agent.run(session('test-writer'))
+    const second = a.agent.run(session('cheater'))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(order).toHaveLength(1)
+    release!()
+    await Promise.all([first, second])
+    expect(order.map((o) => o.split(' ')[0])).toEqual(['start', 'end', 'start', 'end'])
+  })
+
+  it('[ASK-1] with no terminal, refuses every request without asking', async () => {
+    const fake = fakeClaude({ asks: [ask, ask] })
+    const a = adapter(fake)
+    await a.agent.run(session('test-writer'))
+    const answers = fake.calls()[0]!.answers
+    expect(answers).toHaveLength(2)
+    for (const given of answers) {
+      expect(given.behavior).toBe('deny')
+      expect(given.behavior === 'deny' && given.message).toMatch(/no one is at the terminal/i)
+    }
+    expect(a.stderr()).not.toContain('Allow?')
+  })
+
+  it('[ASK-1] the loop asks the developer in its terminal', async () => {
+    const fake = fakeClaude({ asks: [ask] })
+    const p = loopProject()
+    const t = fakeTerminal('y', 'y')
+    const out: string[] = []
+    const err: string[] = []
+    const code = await main(['--spec', specFile()], { cwd: p.dir, stdout: (x) => out.push(x), stderr: (x) => err.push(x), terminal: t.terminal }, fakeDeps())
+    expect(code).toBe(0)
+    expect(t.asked.filter((q) => q.includes('Allow?'))).toHaveLength(2)
+    expect(fake.calls().map((c) => c.answers[0]?.behavior)).toEqual(['allow', 'allow'])
   })
 })
 
 describe('permission modes', () => {
-  it('[PERM-1] the adapter runs claude with the given permission mode', async () => {
+  it('[PERM-1] the adapter runs the session with the given permission mode', async () => {
     const fake = fakeClaude()
-    await claudeCode.run(session('cheater', { permissionMode: 'plan' }))
-    expect(after(fake.calls()[0]!.argv, '--permission-mode')).toBe('plan')
+    await adapter(fake).agent.run(session('cheater', { permissionMode: 'plan' }))
+    expect(fake.calls()[0]!.options.permissionMode).toBe('plan')
+  })
+
+  it("[PERM-1] manual is Claude Code's default mode", async () => {
+    const fake = fakeClaude()
+    await adapter(fake).agent.run(session('cheater', { permissionMode: 'manual' }))
+    expect(fake.calls()[0]!.options.permissionMode).toBe('default')
   })
 
   it("[PERM-1] the adapter allows the session's test command", async () => {
     const fake = fakeClaude()
-    await claudeCode.run(session('test-writer', { testCommand: 'npm run check-K7Q' }))
-    expect(after(fake.calls()[0]!.argv, '--allowedTools')).toMatch(/^Bash\(npm run check-K7Q\b/)
+    await adapter(fake).agent.run(session('test-writer', { testCommand: 'npm run check-K7Q' }))
+    expect(fake.calls()[0]!.options.allowedTools?.[0]).toMatch(/^Bash\(npm run check-K7Q\b/)
   })
 
   it("[PERM-1] without the option, every session runs with acceptEdits and the project's test command allowed", async () => {
@@ -133,8 +272,8 @@ describe('permission modes', () => {
     const calls = fake.calls()
     expect(calls.map((c) => c.role)).toEqual(['test-writer', 'cheater'])
     for (const c of calls) {
-      expect(after(c.argv, '--permission-mode')).toBe('acceptEdits')
-      expect(after(c.argv, '--allowedTools')).toMatch(/^Bash\(node test\/run\.mjs\b/)
+      expect(c.options.permissionMode).toBe('acceptEdits')
+      expect(c.options.allowedTools?.[0]).toMatch(/^Bash\(node test\/run\.mjs\b/)
     }
   })
 
@@ -145,7 +284,7 @@ describe('permission modes', () => {
     expect(ran.code).toBe(0)
     const calls = fake.calls()
     expect(calls).toHaveLength(2)
-    for (const c of calls) expect(after(c.argv, '--permission-mode')).toBe('bypassPermissions')
+    for (const c of calls) expect(c.options.permissionMode).toBe('bypassPermissions')
   })
 
   it('[PERM-1] refuses an unknown mode, naming it, before anything runs', async () => {
@@ -176,15 +315,15 @@ describe('proof-first loop', () => {
     expect(ran.stdout).toMatch(/^git commit -S --trailer "Proof-Approved: [0-9a-f]{64}"$/m)
   })
 
-  it('[ADAPT-1] stops with exit 2 naming the role when claude fails', async () => {
-    fakeClaude({ exit: 1 })
+  it('[ADAPT-1] stops with exit 2 naming the role when Claude Code fails', async () => {
+    fakeClaude({ fail: 'crashed' })
     const p = loopProject()
     const ran = await cli(p.dir, 'loop', '--spec', specFile())
     expect(ran.code).toBe(2)
     expect(ran.stderr).toContain('test-writer')
   })
 
-  it("[TW-2] a test-writer that changes nothing stops the loop with claude's last message and refused tool uses", async () => {
+  it("[TW-2] a test-writer that changes nothing stops the loop with Claude Code's last message and refused tool uses", async () => {
     fakeClaude({ idle: true, result: 'The spec is unclear about H2J.', denied: [{ tool_name: 'Bash', tool_input: { command: 'mkdir -p test/M4P' } }] })
     const p = loopProject()
     const ran = await cli(p.dir, '--spec', specFile())

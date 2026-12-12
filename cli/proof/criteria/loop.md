@@ -170,28 +170,43 @@ It exits 0 with no findings and 1 with findings.
 
 ## ADAPT-1: The loop runs sessions with Claude Code
 
-Each session runs `claude` from `PATH` non-interactively, with `-p`, in the
+Each session runs Claude Code through the Claude Agent SDK, in the
 session's folder, with the role's skill, the task and the report's path in
 its prompt, and `PROOF_FIRST_ROLE` and `PROOF_FIRST_REPORT` set to the role
-and the report's path. The loop waits for it to exit. If `claude` can't be
-started or exits with a code other than 0, the loop stops with exit 2,
-naming the role.
+and the report's path. The report's folder is added to the session's
+directories, so a session that may edit files may write its report. The
+loop waits for the session to end. If Claude Code can't be started, stops
+with an error, ends without a result, or its result says the session ended
+in an error, the loop stops with exit 2, naming the role and giving Claude
+Code's message. Otherwise the session's last message and the tool uses
+Claude Code refused it are kept for the loop.
 
-Each `claude` runs with `--output-format json`, and with `--add-dir`
-naming the report's folder, so a session that may edit files may write its
-report. If claude's result says the session ended in an error, the loop
-stops with exit 2, naming the role and giving claude's message. Otherwise
-the session's last message and the tool uses Claude Code refused it are
-kept for the loop.
+## LIVE-1: The developer sees each session as it works
+
+While a session runs, what it says, its thinking where Claude Code gives a
+summary of it, and each tool it uses, with the command, file or pattern,
+are written to standard error as they happen, each line starting with the
+role in brackets, such as `[test-writer]`. Work done by a session's own
+subagents isn't shown.
+
+## ASK-1: Claude Code's permission requests go to the developer
+
+When Claude Code asks permission for a tool use the session's mode doesn't
+allow, proof-first shows the request on standard error, starting with the
+role in brackets, and asks `Allow? [y/N]` in the terminal. `y` or `yes`, in
+any case, allows it; anything else, or input ending, refuses it, and the
+session is told the developer said no. Requests from sessions running at
+the same time are asked one at a time. With no terminal, every request is
+refused without asking, and the session is told no one is at the terminal.
 
 ## PERM-1: Sessions run with a permission mode the developer can choose
 
 The loop takes an optional `--permission-mode <mode>`, where the mode is
 one of Claude Code's: `acceptEdits`, `auto`, `bypassPermissions`,
 `manual`, `dontAsk` or `plan`. Without it, sessions run with
-`acceptEdits`. Every session runs `claude` with `--permission-mode` set to
-that mode, and with the project's test command, from the settings at the
-start, allowed through `--allowedTools`, so by default a session can edit
-files and run the tests but nothing else. Any other mode is refused with
+`acceptEdits`. Every session runs with that permission mode (`manual` is
+Claude Code's `default`), and with the project's test command, from the
+settings at the start, allowed, so by default a session can edit files and
+run the tests, and asks the developer for anything else (ASK-1). Any other mode is refused with
 exit 2, naming it, before anything is asked or a session starts. The help
 lists the option.

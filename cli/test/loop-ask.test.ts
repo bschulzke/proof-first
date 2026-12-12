@@ -9,7 +9,7 @@ import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { main } from '../src/cli.js'
 import type { Terminal } from '../src/types.js'
-import { fakeClaude } from './helpers/claude.js'
+import { fakeClaude, fakeDeps } from './helpers/claude.js'
 import { CRITERIA, repoState } from './helpers/fixture.js'
 import { fakeTerminal, filesIn, loopProject, specFile, tempDir } from './helpers/loop.js'
 
@@ -100,14 +100,14 @@ function project(editor: { command: string }, options: Parameters<typeof loopPro
 async function cli(cwd: string, terminal: Terminal | undefined, ...argv: string[]) {
   const out: string[] = []
   const err: string[] = []
-  const code = await main(argv, { cwd, stdout: (t) => out.push(t), stderr: (t) => err.push(t), ...(terminal ? { terminal } : {}) })
+  const code = await main(argv, { cwd, stdout: (t) => out.push(t), stderr: (t) => err.push(t), ...(terminal ? { terminal } : {}) }, fakeDeps())
   return { code, stdout: out.join(''), stderr: err.join(''), output: out.join('') + err.join('') }
 }
 
 /** The test-writer's prompt, as the fake claude received it. */
 const testWriterPrompt = (claude: ReturnType<typeof fakeClaude>) => {
   const call = claude.calls().find((c) => c.role === 'test-writer')
-  return call ? call.argv.join('\n') + '\n' + call.stdin : ''
+  return call ? call.prompt : ''
 }
 
 describe('running with no command', () => {
@@ -142,7 +142,7 @@ describe('running with no command', () => {
     expect(ran.code).toBe(0)
     expect(filesIn(p.dir)['proof/criteria/add.md']).toBe(CRITERIA)
     expect(claude.calls()).toHaveLength(2)
-    for (const c of claude.calls()) expect(c.argv[c.argv.indexOf('--permission-mode') + 1]).toBe('plan')
+    for (const c of claude.calls()) expect(c.options.permissionMode).toBe('plan')
   })
 
   it('[LOOP-1] with no command and no terminal, is refused saying it needs --spec', async () => {
@@ -437,7 +437,7 @@ describe('the spec in the editor', () => {
   })
 
   it('[EDIT-1] the file is kept, with its path printed, when the loop stops on an error after the spec was written', async () => {
-    fakeClaude({ exit: 1 })
+    fakeClaude({ fail: 'crashed' })
     const editor = fakeEditor({ type: 'Keep this spec V7M.\n' })
     const p = project(editor)
     const ran = await cli(p.dir, fakeTerminal().terminal)
@@ -465,7 +465,7 @@ describe('the spec in the editor', () => {
   it('[EDIT-1] each run writes a new file, so a spec kept from an earlier run is never overwritten', async () => {
     const editor = fakeEditor({ type: 'First spec J5D.\n' })
     const p = project(editor)
-    fakeClaude({ exit: 1 })
+    fakeClaude({ fail: 'crashed' })
     expect((await cli(p.dir, fakeTerminal().terminal)).code).toBe(2)
     expect(editor.calls()).toHaveLength(1)
     const kept = editor.calls()[0]!.file
