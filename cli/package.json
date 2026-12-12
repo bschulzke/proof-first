@@ -4,8 +4,11 @@
   "private": true,
   "description": "Checks that agent-written code proves what it claims: approved criteria, tests that fail for the right reason, caught cheats and a mutation score.",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "tsc --noEmit && vitest run"
   },
@@ -13,5 +16,8 @@
     "@types/node": "^20.19.0",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0"
+  },
+  "bin": {
+    "proof-first": "dist/bin.js"
   }
 }
