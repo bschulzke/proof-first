@@ -112,7 +112,10 @@ start, and the stub marker.
 What a test-writer session adds, changes or removes stays in the working
 tree, not committed or staged. If after the first test-writer session the
 working tree's files are as they were at the start, the loop stops with
-exit 2, naming the test-writer.
+exit 2, naming the test-writer and saying why as far as it can tell: the
+session's report if it wrote one, its last message, and each tool use
+Claude Code refused it. With none of these, it says the session left
+nothing to say why.
 
 ## CHEATER-1: One cheater session tries to cheat the tests
 
@@ -129,8 +132,9 @@ inside another's.
 
 Each line of the cheater's report that starts with `- ` is one gap. A
 report with no such line means nothing got through. With no report at all,
-the loop stops with exit 2, naming the cheater, and the working tree keeps
-the test-writer's work.
+the loop stops with exit 2, naming the cheater and giving its last message
+and the tool uses Claude Code refused it, and the working tree keeps the
+test-writer's work.
 
 ## FIX-1: Gaps go back to the test-writer once
 
@@ -172,6 +176,13 @@ its prompt, and `PROOF_FIRST_ROLE` and `PROOF_FIRST_REPORT` set to the role
 and the report's path. The loop waits for it to exit. If `claude` can't be
 started or exits with a code other than 0, the loop stops with exit 2,
 naming the role.
+
+Each `claude` runs with `--output-format json`, and with `--add-dir`
+naming the report's folder, so a session that may edit files may write its
+report. If claude's result says the session ended in an error, the loop
+stops with exit 2, naming the role and giving claude's message. Otherwise
+the session's last message and the tool uses Claude Code refused it are
+kept for the loop.
 
 ## PERM-1: Sessions run with a permission mode the developer can choose
 

@@ -104,10 +104,18 @@ export interface Session {
   testCommand: string
 }
 
+/** What a session left to say how it ended, as far as the adapter can tell (ADAPT-1). */
+export interface SessionEnd {
+  /** The session's last message. */
+  message?: string
+  /** Each tool use that was refused, one line each. */
+  refused?: string[]
+}
+
 /** Runs agent sessions for the loop. */
 export interface AgentAdapter {
   /** Resolves when the session has ended. Rejects, naming the role, when it can't run or fails. */
-  run(session: Session): Promise<void>
+  run(session: Session): Promise<SessionEnd | void>
 }
 
 /** Where a command runs and writes. */
