@@ -59,7 +59,9 @@ node --test $(find actions scripts -name '*.test.*')   # the shared actions' tes
 
 ## The proof-first CLI (in progress)
 
-`cli/` holds the next version: a TypeScript command, `proof-first check`, that runs the same checks locally and in CI. Its criteria are in `cli/proof/criteria/check.md`. The tests are written and fail until the checks are built.
+`cli/` holds the next version: a TypeScript command, `proof-first check`, that runs the same checks locally and in CI. Its criteria are in `cli/proof/criteria/check.md`.
+
+`proof-first init`, which sets a project up to use the CLI, is next. Its criteria are in `cli/proof/criteria/init.md`. The tests are written and fail until it's built.
 
 ```sh
 cd cli && npm ci && npm test
