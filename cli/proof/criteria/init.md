@@ -37,7 +37,8 @@ changes, for the developer to read before committing.
 writes a settings file that `check` reads as: test command
 `node test/run.mjs`, exactly as given; the key in `key.pub` as the only
 approver; protected paths `.github/`, `.claude/`, `CLAUDE.md` and
-`AGENTS.md`; and every other setting at its default.
+`AGENTS.md`; the exempt paths from SET-4; and every other setting at its
+default.
 
 ## SET-2: The test command is required
 
@@ -53,6 +54,13 @@ gets a default command. `check` runs it on a copy of a commit with no
 if that fails, then runs Vitest once with its JUnit reporter writing to
 `$PROOF_FIRST_JUNIT`. Without `package-lock.json` it's refused naming
 `--test-command`.
+
+## SET-4: The settings file lists the paths that aren't app code
+
+The settings file's `exemptPaths` is `docs/`, `**/*.md`,
+`proof-first.config.json` and `.github/workflows/proof-first.yml`. Files
+that can change how the app builds or runs, such as `package.json`, stay
+app code.
 
 ## KEY-1: The approver key comes from `--approver` or from git's signing key
 
@@ -132,3 +140,11 @@ given, then the implementation, gets no findings from
 `check`. Signed with any other key, the same change has an `APPROVE-1`
 finding. Changing the workflow after approval is an `APPROVE-3` finding
 naming it.
+
+## E2E-2: The change that sets a project up passes `check`
+
+In a project with code but no criteria or tests, `init`'s files committed
+on their own, then an approval commit signed with the key `init` was given,
+get no findings from `check` with the commit before them as base, and the
+test command doesn't run. Without the approval commit, there's an
+`APPROVE-4` finding.
