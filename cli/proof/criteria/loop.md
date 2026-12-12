@@ -26,7 +26,8 @@ loop makes the branch `proof-first/<name>` from the start commit, where
 gives `proof-first/add`. Without a settings file at the start commit it's
 refused naming `init`. A spec file that's missing or holds only whitespace
 is refused naming the file, and so is a branch that already exists, naming
-the branch. Any option other than `--spec` is refused naming it.
+the branch. Any option other than `--spec` and `--permission-mode` (PERM-1)
+is refused naming it.
 `proof-first --help` lists `loop`.
 
 ## LOOP-2: The loop leaves the developer's checkout alone
@@ -112,3 +113,15 @@ its prompt, and `PROOF_FIRST_ROLE` and `PROOF_FIRST_REPORT` set to the role
 and the report's path. The loop waits for it to exit. If `claude` can't be
 started or exits with a code other than 0, the loop stops with exit 2,
 naming the role.
+
+## PERM-1: Sessions run with a permission mode the developer can choose
+
+`proof-first loop` takes an optional `--permission-mode <mode>`, where the
+mode is one of Claude Code's: `acceptEdits`, `auto`, `bypassPermissions`,
+`manual`, `dontAsk` or `plan`. Without it, sessions run with `acceptEdits`.
+Every session runs `claude` with `--permission-mode` set to that mode, and
+with the project's test command, from the settings at the start commit,
+allowed through `--allowedTools`, so by default a session can edit files
+and run the tests but nothing else. Any other mode is refused with exit 2,
+naming it, before a branch is made or a session starts. The help lists the
+option.
