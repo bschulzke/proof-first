@@ -29,7 +29,19 @@ export interface Call {
  * folder, the cheater writes a report saying nothing got through. With idle,
  * the test-writer exits 0 having written nothing.
  */
-export function fakeClaude(options: { exit?: number; idle?: boolean } = {}): { calls: () => Call[] } {
+export interface Denial {
+  tool_name: string
+  tool_input: Record<string, unknown>
+}
+
+/**
+ * ... and prints its result as Claude Code's --output-format json does: result
+ * is its last message, isError marks a session that ended in an error, and
+ * denied lists the tool uses that were refused.
+ */
+export function fakeClaude(
+  options: { exit?: number; idle?: boolean; result?: string; isError?: boolean; denied?: Denial[] } = {},
+): { calls: () => Call[] } {
   const bin = tempDir('proof-first-bin-')
   const log = join(tempDir('proof-first-log-'), 'calls.jsonl')
   const files = JSON.stringify({ 'proof/criteria/add.md': CRITERIA, 'test/run.mjs': RUNNER, 'src/add.js': STUB })
@@ -54,7 +66,8 @@ const finish = () => {
     }
   }
   if (role === 'cheater' && report) fs.writeFileSync(report, 'Nothing got through.\\n')
-  process.exit(0)
+  const result = { type: 'result', subtype: 'success', is_error: ${options.isError ? 'true' : 'false'}, result: ${JSON.stringify(options.result ?? 'Done.')}, permission_denials: ${JSON.stringify(options.denied ?? [])} }
+  process.stdout.write(JSON.stringify(result) + '\\n', () => process.exit(0))
 }
 try {
   process.stdin.on('data', (d) => { stdin += d })

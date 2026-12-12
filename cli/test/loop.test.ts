@@ -95,6 +95,27 @@ describe('the working tree', () => {
     expect(fake.roles()).toEqual(['test-writer'])
   })
 
+  it("[TW-2] a first session that changes nothing has its report and last message in the stop", async () => {
+    const p = loopProject()
+    const agent: AgentAdapter = {
+      async run(session) {
+        writeFileSync(session.report, 'Report says C6V.\n')
+        return { message: 'Last message says D7W.', refused: [] }
+      },
+    }
+    const ran = await loopWith(agent, p.dir, specFile())
+    expect(ran.code).toBe(2)
+    expect(ran.stderr).toContain('Report says C6V.')
+    expect(ran.stderr).toContain('Last message says D7W.')
+  })
+
+  it('[TW-2] a first session that changes nothing and says nothing is stopped saying so', async () => {
+    const p = loopProject()
+    const ran = await loopWith(fakeAgent().agent, p.dir, specFile())
+    expect(ran.code).toBe(2)
+    expect(ran.stderr).toMatch(/nothing to say why/)
+  })
+
   it('[TW-2] with changes there at the start, a first session that changes nothing more still stops the loop', async () => {
     const p = loopProject()
     p.write({ 'src/other.js': 'export const other = 2\n' })
@@ -524,6 +545,20 @@ describe('the cheater', () => {
     expect(ran.stderr).toContain('cheater')
     expect(fake.roles()).toEqual(['test-writer', 'cheater'])
     expect(filesIn(p.dir)['proof/criteria/add.md']).toBe(CRITERIA)
+  })
+
+  it('[CHEATER-2] no report stops the loop with the last message and refused tool uses', async () => {
+    const p = loopProject()
+    const agent: AgentAdapter = {
+      async run(session) {
+        if (session.role === 'test-writer') return firstTestWriter(session.dir, session)
+        return { message: 'Cheater says F9L.', refused: ['Write /scratch/G1K.md'] }
+      },
+    }
+    const ran = await loopWith(agent, p.dir, specFile())
+    expect(ran.code).toBe(2)
+    expect(ran.stderr).toContain('Cheater says F9L.')
+    expect(ran.stderr).toContain('Write /scratch/G1K.md')
   })
 })
 

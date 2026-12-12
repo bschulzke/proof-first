@@ -3,7 +3,7 @@
 // for Claude Code, so no model runs. Written from proof/criteria/loop.md.
 
 import { readFileSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { main } from '../src/cli.js'
 import { claudeCode } from '../src/loop.js'
@@ -82,6 +82,30 @@ describe('the Claude Code adapter', () => {
     await expect(claudeCode.run(session('cheater'))).rejects.toThrow(/cheater/)
   })
 
+  it('[ADAPT-1] runs claude with JSON output and the report folder added', async () => {
+    const fake = fakeClaude()
+    const s = session('test-writer')
+    await claudeCode.run(s)
+    const argv = fake.calls()[0]!.argv
+    expect(after(argv, '--output-format')).toBe('json')
+    expect(after(argv, '--add-dir')).toBe(dirname(s.report))
+  })
+
+  it("[ADAPT-1] rejects naming the role and giving claude's message when the session ended in an error", async () => {
+    fakeClaude({ isError: true, result: 'Authentication error Q8Z' })
+    const failed = claudeCode.run(session('test-writer'))
+    await expect(failed).rejects.toThrow(/test-writer/)
+    await expect(failed).rejects.toThrow(/Authentication error Q8Z/)
+  })
+
+  it('[ADAPT-1] keeps the last message and the refused tool uses', async () => {
+    fakeClaude({ result: 'I stopped here W3K.', denied: [{ tool_name: 'Write', tool_input: { file_path: '/far/away/R5N.md', content: 'x' } }] })
+    const end = await claudeCode.run(session('test-writer'))
+    expect(end?.message).toBe('I stopped here W3K.')
+    expect(end?.refused?.join('\n')).toContain('Write')
+    expect(end?.refused?.join('\n')).toContain('/far/away/R5N.md')
+  })
+
   it("[ADAPT-1] rejects naming the role when claude can't be started", async () => {
     process.env.PATH = tempDir('proof-first-empty-bin-')
     await expect(claudeCode.run(session('test-writer'))).rejects.toThrow(/test-writer/)
@@ -158,6 +182,16 @@ describe('proof-first loop', () => {
     const ran = await cli(p.dir, 'loop', '--spec', specFile())
     expect(ran.code).toBe(2)
     expect(ran.stderr).toContain('test-writer')
+  })
+
+  it("[TW-2] a test-writer that changes nothing stops the loop with claude's last message and refused tool uses", async () => {
+    fakeClaude({ idle: true, result: 'The spec is unclear about H2J.', denied: [{ tool_name: 'Bash', tool_input: { command: 'mkdir -p test/M4P' } }] })
+    const p = loopProject()
+    const ran = await cli(p.dir, '--spec', specFile())
+    expect(ran.code).toBe(2)
+    expect(ran.stderr).toContain('test-writer')
+    expect(ran.stderr).toContain('The spec is unclear about H2J.')
+    expect(ran.stderr).toContain('mkdir -p test/M4P')
   })
 
   it.each([
