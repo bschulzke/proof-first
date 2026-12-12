@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { join, relative, resolve, sep, isAbsolute } from 'node:path'
 import { approvalHash, approvalTrailer } from './approval.js'
-import { checkCheatLayout, findCheats, isTriable, judgeCheatRun, patchedFiles } from './cheats.js'
 import { CONFIG_FILE, ConfigError, isProtected, parseConfig } from './config.js'
 import { CriteriaError, parseCriteria } from './criteria.js'
 import { GitError, Repo, cleanEnv, run, type TreeEntry } from './git.js'
@@ -12,7 +11,7 @@ import { JUnitError, parseJUnit } from './junit.js'
 import { checkMutation } from './mutation.js'
 import { checkRed } from './red.js'
 import { checkTrace } from './trace.js'
-import type { Cheat, CheatRun, CheckName, CheckReport, Criterion, Finding, ProofConfig, SourceFile, TestResult } from './types.js'
+import type { CheckName, CheckReport, Criterion, Finding, ProofConfig, SourceFile, TestResult } from './types.js'
 
 /** Thrown when the check can't run at all, such as a missing ref or unreadable settings. */
 export class CheckError extends Error {
@@ -88,7 +87,6 @@ async function check(options: CheckOptions): Promise<CheckReport> {
       const reason = 'No protected file changed between base and head'
       skip('approval', reason)
       skip('red', reason)
-      skip('cheats', reason)
     } else {
       const approval = await findApproval(repo, base, head)
       if (config.approvers.length === 0) {
@@ -104,7 +102,6 @@ async function check(options: CheckOptions): Promise<CheckReport> {
         })
         const reason = 'There is no approval commit, so there is no approved commit to check'
         skip('red', reason)
-        skip('cheats', reason)
       } else {
         report.notes.push(`The approval commit is ${approval.sha}.`)
         findings.push(...(await checkApproval(repo, config, base, head, approval, work)))
@@ -116,7 +113,6 @@ async function check(options: CheckOptions): Promise<CheckReport> {
           findings.push(...checkRed(red.results, config.red))
         }
 
-        findings.push(...(await checkCheats(repo, config, approval.sha, runner)))
       }
     }
 
@@ -289,26 +285,6 @@ async function readCriteria(repo: Repo, config: ProofConfig, commit: string): Pr
   }
 }
 
-async function checkCheats(repo: Repo, config: ProofConfig, approval: string, runner: (label: string) => TestRunner): Promise<Finding[]> {
-  const criteria = await readCriteria(repo, config, approval)
-  if ('error' in criteria) return [criteria.error]
-  const entries = await repo.tree(approval)
-  const cheats = findCheats(
-    entries.filter((e) => e.type === 'blob').map((e) => e.path),
-    config.cheats,
-  )
-  const findings = checkCheatLayout(criteria.criteria, cheats, config.cheatsPerCriterion)
-  const shaOf = new Map(entries.map((e) => [e.path, e.sha]))
-  const patches = await repo.blobs(cheats.map((c) => shaOf.get(c.path)!))
-  for (const cheat of cheats) {
-    if (!isTriable(criteria.criteria, cheat)) continue
-    const tried = await runner(`the cheat ${cheat.path}`).tryCheat(approval, cheat, patches.get(shaOf.get(cheat.path)!)!)
-    if (tried.error) findings.push(tried.error)
-    findings.push(...judgeCheatRun(cheat, tried.run))
-  }
-  return findings
-}
-
 /** RED-1: a test that only shows up at head was never seen failing. */
 function missingFromRed(red: TestResult[], head: TestResult[]): Finding[] {
   const before = new Set(red.map((r) => r.name))
@@ -366,44 +342,6 @@ class TestRunner {
       throw error
     }
   }
-
-  async tryCheat(commit: string, cheat: Cheat, patch: Buffer): Promise<{ run: CheatRun; error?: Finding }> {
-    await this.prepare(commit)
-    const file = join(this.dir, 'cheat.patch')
-    await writeFile(file, patch)
-    // Outside any repository, "git apply" works on plain files, and refuses paths outside the copy.
-    const env = cleanEnv({ GIT_CEILING_DIRECTORIES: this.dir })
-    const apply = (...args: string[]) => run('git', ['apply', '--whitespace=nowarn', ...args, file], { cwd: this.copy, env })
-
-    if ((await apply('--check')).code !== 0) return { run: { applied: false } }
-    const numstat = await apply('--numstat', '-z')
-    const paths = new Set([...patchedFiles(patch.toString('utf8')), ...numstatPaths(numstat.stdout.toString('utf8'))])
-    const protectedTouched = [...paths].filter((p) => isProtected(this.config, p)).sort()
-    if (protectedTouched.length > 0) return { run: { applied: true, protectedTouched, results: [] } }
-    if ((await apply()).code !== 0) return { run: { applied: false } }
-
-    const outcome = await this.test()
-    if ('error' in outcome) return { run: { applied: true, protectedTouched: [], results: [] }, error: outcome.error }
-    return { run: { applied: true, protectedTouched: [], results: outcome.results } }
-  }
-}
-
-function numstatPaths(out: string): string[] {
-  const parts = out.split('\0')
-  const paths: string[] = []
-  for (let i = 0; i < parts.length; i++) {
-    const record = parts[i]!
-    if (record === '') continue
-    const fields = record.split('\t')
-    if (fields.length < 3) continue
-    if (fields[2] === '') {
-      // A rename: the old and new paths follow as their own records.
-      if (parts[i + 1]) paths.push(parts[i + 1]!)
-      if (parts[i + 2]) paths.push(parts[i + 2]!)
-      i += 2
-    } else paths.push(fields.slice(2).join('\t'))
-  }
-  return paths
 }
 
 async function runMutation(repo: Repo, mutation: NonNullable<ProofConfig['mutation']>, head: string, changed: string[], dir: string) {

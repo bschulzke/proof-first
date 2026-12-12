@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { main } from '../src/cli.js'
-import { CHEATS, CONFIG, type Fixture, STUB, story } from './helpers/fixture.js'
+import { WRONG, CONFIG, type Fixture, STUB, story } from './helpers/fixture.js'
 
 const made: Fixture[] = []
 afterEach(() => {
@@ -52,7 +52,7 @@ describe('proof-first check', () => {
 
   it('[CLI-1] checks the commit given by --head', async () => {
     const s = make()
-    s.fixture.write({ 'src/add.js': CHEATS.subtract })
+    s.fixture.write({ 'src/add.js': WRONG.subtract })
     s.fixture.commit('Break adding after the checked commit')
     const { code } = await run(s.fixture.dir, 'check', '--base', s.base, '--head', s.head)
     expect(code).toBe(0)

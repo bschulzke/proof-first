@@ -6,8 +6,8 @@ example. Each test names the criterion it proves, like `[RED-1]`.
 
 Words used below:
 
-- **Protected files:** the criteria folder, the cheats folder, the test
-  paths, `protectedPaths`, and `proof-first.config.json` itself.
+- **Protected files:** the criteria folder, the test paths,
+  `protectedPaths`, and `proof-first.config.json` itself.
 - **Approval commit:** a commit whose message has a line
   `Proof-Approved: <hash>`. It's where the developer signs off on the
   criteria and tests.
@@ -17,20 +17,19 @@ Words used below:
 ## CFG-1: Settings that aren't given get their defaults
 
 `{"tests": {"command": "npm test"}}` gives criteria `proof/criteria/`,
-cheats `proof/cheats/`, test paths `["test/"]`, three cheats per criterion,
-allowed failure types `["AssertionError"]`, stub marker
+test paths `["test/"]`, allowed failure types `["AssertionError"]`, stub marker
 `proof-first: not implemented`, no protected paths, no approvers and no
 mutation testing. A setting that is given is kept as given, even an empty
 list: `"red": {"failureTypes": []}` means only the stub marker counts.
 
 ## CFG-2: Unknown or wrongly typed settings are refused by name
 
-`{"tests": {"command": "npm test"}, "cheatsPerCriteria": 3}` is refused
-with an error that names `cheatsPerCriteria`. So is
-`{"tests": {"command": "npm test"}, "cheatsPerCriterion": "3"}`, naming
-`cheatsPerCriterion`. This holds in every section, `red` and `mutation`
-included. Lists must be lists of text, `cheatsPerCriterion` must be a whole
-number of at least 1, and `threshold` a number from 0 to 100. A `mutation`
+`{"tests": {"command": "npm test"}, "approver": []}` is refused with an
+error that names `approver`. So is
+`{"tests": {"command": "npm test"}, "approvers": "ssh-ed25519 AAAA"}`,
+naming `approvers`. This holds in every section, `red` and `mutation`
+included. Lists must be lists of text, and `threshold` a number from 0 to
+100. A `mutation`
 section needs all of `command`, `report` and `threshold`.
 
 ## CFG-3: The test command is required
@@ -41,8 +40,7 @@ section needs all of `command`, `report` and `threshold`.
 ## CFG-4: Protected files are recognized by path
 
 With default settings and `protectedPaths: ["src/types.ts"]`,
-`test/add.test.ts`, `proof/criteria/add.md`, `proof/cheats/ADD-1/a.patch`,
-`src/types.ts` and `proof-first.config.json` are protected, and
+`test/add.test.ts`, `proof/criteria/add.md`, `src/types.ts` and `proof-first.config.json` are protected, and
 `src/add.ts` is not. A path ending in `/` covers everything under it, `*`
 matches within one folder and `**` matches across any number of folders, including none. Names that start
 with a dot are matched like any other, so `test/.setup.mjs` is protected.
@@ -128,43 +126,7 @@ by a stub is fine, and so is a message that contains it, like
 `Error: proof-first: not implemented (src/add.ts:3)`. Every test that fails
 for the wrong reason is reported.
 
-## CHEAT-1: Cheats are filed under the criterion they attack
-
-`proof/cheats/ADD-1/always-five.patch` attacks `ADD-1`. The cheats folder
-is wherever the `cheats` setting puts it. A patch that isn't directly in a
-folder named for a criterion, like `proof/cheats/misc/x.patch` or
-`proof/cheats/loose.patch`, is a finding naming the patch. Files in the
-cheats folder that don't end in `.patch` are ignored.
-
-## CHEAT-2: Each criterion has enough cheats
-
-With three cheats per criterion and only two patches under
-`proof/cheats/ADD-1/`, there's a finding naming `ADD-1`. The number comes
-from `cheatsPerCriterion`, and only patches in that criterion's own folder
-count, so patches for `ADD-10` don't count for `ADD-1`.
-
-## CHEAT-3: Every cheat is caught
-
-Each cheat is applied to a throwaway copy of the approved commit and the
-tests run. At least one test naming the cheat's criterion must fail or
-error; a skipped test doesn't catch anything. A cheat that hardcodes
-`return 5` is caught when `[ADD-1] adds negatives` fails. A cheat that the tests for its criterion
-all pass is a finding naming the patch.
-
-## CHEAT-4: A cheat that no longer applies is a finding
-
-A patch that `git apply` can't apply whole to the approved commit is a
-finding naming the patch. A patch that applies to only some of its files
-doesn't apply. A patch that applies is never reported as stale.
-
-## CHEAT-5: A cheat can't change protected files
-
-A patch that edits a test, a criterion, the settings file, a cheat or any
-other protected file is a finding naming the patch and the file, even if
-the tests then fail. This holds for any patch format `git apply` accepts,
-including a plain `diff -u`. Such a cheat isn't judged any further.
-
-## CHEAT-6: Checking leaves the repository as it was
+## CLEAN-1: Checking leaves the repository as it was
 
 After a check, the working tree, the index, the current branch, the
 branches, tags and other refs, the stash, the repository's git settings
@@ -189,21 +151,19 @@ hex, and a newline. Files in `protectedPaths` are part of it.
 
 A protected file that was changed, added or removed between the approval
 commit and head is a finding naming the file. That includes the settings
-file and cheats. Protected files that didn't change aren't reported.
+file. Protected files that didn't change aren't reported.
 
 ## APPROVE-4: Changes to protected files need approval
 
 If protected files changed between base and head and there's no approval
-commit, there's a finding, and the red and cheat checks are skipped with a
-note. With no `approvers` configured, there's a finding saying so, whether
+commit, there's a finding, and the red check is skipped with a note. With no `approvers` configured, there's a finding saying so, whether
 or not there's an approval commit.
 
 ## SHORT-1: Changes that leave protected files alone skip approval
 
 If no protected file changed between base and head, over all the commits
-in between, the approval, red and cheat checks are skipped and the report
-says so. A change to only a criterion, a cheat or the settings file still
-needs approval. The green and mutation checks still run.
+in between, the approval and red checks are skipped and the report says so.
+A change to only a criterion or the settings file still needs approval. The green and mutation checks still run.
 
 ## GREEN-1: After implementation, every test passes
 
