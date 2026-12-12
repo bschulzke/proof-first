@@ -10,6 +10,7 @@ describe('settings', () => {
       tests: { paths: ['test/'], command: 'npm test' },
       red: { failureTypes: ['AssertionError'], stubMarker: 'proof-first: not implemented' },
       protectedPaths: [],
+      exemptPaths: [],
       approvers: [],
       mutation: null,
     })

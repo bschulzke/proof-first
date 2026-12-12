@@ -25,7 +25,7 @@ export function parseConfig(text: string): ProofConfig {
     throw new ConfigError(`${CONFIG_FILE} isn't valid JSON: ${(error as Error).message}`)
   }
   const top = section(raw, '', true)
-  allowOnly(top, '', ['criteria', 'tests', 'red', 'protectedPaths', 'approvers', 'mutation'])
+  allowOnly(top, '', ['criteria', 'tests', 'red', 'protectedPaths', 'exemptPaths', 'approvers', 'mutation'])
 
   if (top.tests === undefined) throw new ConfigError('The setting tests.command is required')
   const tests = section(top.tests, 'tests')
@@ -62,6 +62,8 @@ export function parseConfig(text: string): ProofConfig {
     red: { failureTypes: textList(red.failureTypes, 'red.failureTypes', DEFAULTS.failureTypes), stubMarker },
     protectedPaths: textList(top.protectedPaths, 'protectedPaths', []),
     approvers: textList(top.approvers, 'approvers', []),
+    // Stub until CFG-5 is built: exemptPaths is allowed but not read yet.
+    exemptPaths: [],
     mutation,
   }
 }

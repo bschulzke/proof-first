@@ -18,6 +18,8 @@ export interface ProofConfig {
   }
   /** More protected files, such as contract types and the mutation tool's settings. */
   protectedPaths: string[]
+  /** Paths that aren't app code. A change touching only these skips the test runs. */
+  exemptPaths: string[]
   /** SSH public keys allowed to sign approval commits, one key per entry. */
   approvers: string[]
   mutation: {
@@ -76,4 +78,26 @@ export interface MutationResult {
   skipped: boolean
   /** Percent caught among counted mutants in changed files; null when none counted. */
   score: number | null
+}
+
+/** The roles the loop runs as agent sessions. */
+export type Role = 'test-writer' | 'cheater'
+
+/** One agent session the loop asks an adapter to run. */
+export interface Session {
+  role: Role
+  /** The folder the session works in. */
+  dir: string
+  /** The role's skill, the text of skills/<role>.md in the proof-first package. */
+  skill: string
+  /** What this session is asked to do. */
+  task: string
+  /** Where the session writes its report. Outside dir. */
+  report: string
+}
+
+/** Runs agent sessions for the loop. */
+export interface AgentAdapter {
+  /** Resolves when the session has ended. Rejects, naming the role, when it can't run or fails. */
+  run(session: Session): Promise<void>
 }

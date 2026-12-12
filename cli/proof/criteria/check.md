@@ -18,8 +18,8 @@ Words used below:
 
 `{"tests": {"command": "npm test"}}` gives criteria `proof/criteria/`,
 test paths `["test/"]`, allowed failure types `["AssertionError"]`, stub marker
-`proof-first: not implemented`, no protected paths, no approvers and no
-mutation testing. A setting that is given is kept as given, even an empty
+`proof-first: not implemented`, no protected paths, no exempt paths, no
+approvers and no mutation testing. A setting that is given is kept as given, even an empty
 list: `"red": {"failureTypes": []}` means only the stub marker counts.
 
 ## CFG-2: Unknown or wrongly typed settings are refused by name
@@ -44,6 +44,12 @@ With default settings and `protectedPaths: ["src/types.ts"]`,
 `src/add.ts` is not. A path ending in `/` covers everything under it, `*`
 matches within one folder and `**` matches across any number of folders, including none. Names that start
 with a dot are matched like any other, so `test/.setup.mjs` is protected.
+
+## CFG-5: Exempt paths are a list of text
+
+`exemptPaths` lists the paths that aren't app code, written like
+`protectedPaths`. `"exemptPaths": "docs/"` is refused naming
+`exemptPaths`. Being exempt doesn't change whether a file is protected.
 
 ## CRIT-1: Each `##` heading in a criteria file is one criterion
 
@@ -164,6 +170,17 @@ or not there's an approval commit.
 If no protected file changed between base and head, over all the commits
 in between, the approval and red checks are skipped and the report says so.
 A change to only a criterion or the settings file still needs approval. The green and mutation checks still run.
+
+## SHORT-2: Changes that touch only exempt paths skip the test runs
+
+When every file changed between base and head, over all the commits in
+between, matches `exemptPaths`, the test command and mutation testing don't
+run: the red, green and mutation checks are skipped and the report says so.
+Approval works as in the other criteria, so a change to a protected file
+still needs a signed approval commit. Files in the criteria folder and the
+test paths are never exempt, even when a pattern matches them. One changed
+file that isn't exempt means the full check. `exemptPaths` comes from the
+base commit like every setting, so a change can't exempt itself.
 
 ## GREEN-1: After implementation, every test passes
 
