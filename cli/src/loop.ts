@@ -286,9 +286,7 @@ async function confirmChanges(root: string, specInTree: string | null, options: 
 
 /** EDIT-1: opens git's editor on a new file and resolves to the spec written above the scissors line. */
 async function editSpec(file: string, cwd: string, root: string): Promise<string> {
-  const named = await run('git', ['var', 'GIT_EDITOR'], { cwd: root })
-  if (named.code !== 0) throw new Stop(`git can't name an editor for the spec: ${named.stderr.trim()}. Set core.editor, or give the spec with --spec <file>.`)
-  const editor = named.stdout.toString('utf8').trim()
+  const editor = await gitEditor(root)
   await writeFile(file, EDITOR_FILE)
   // Run the way git runs it, so an editor command with arguments works.
   const result = await new Promise<string>((done) => {
@@ -303,6 +301,21 @@ async function editSpec(file: string, cwd: string, root: string): Promise<string
   const spec = at === -1 ? text : lines.slice(0, at).map((line) => line + '\n').join('')
   if (spec.trim() === '') throw new Stop('Cancelled: the spec is empty.')
   return spec
+}
+
+/**
+ * The editor git commit would use: GIT_EDITOR, then core.editor, then VISUAL,
+ * then EDITOR. git var skips VISUAL when TERM is unset or dumb, so the order
+ * is read here, and git var only names git's own default.
+ */
+async function gitEditor(root: string): Promise<string> {
+  const config = await run('git', ['config', 'core.editor'], { cwd: root })
+  const configured = config.code === 0 ? config.stdout.toString('utf8').trim() : ''
+  const editor = process.env.GIT_EDITOR || configured || process.env.VISUAL || process.env.EDITOR
+  if (editor) return editor
+  const named = await run('git', ['var', 'GIT_EDITOR'], { cwd: root })
+  if (named.code !== 0) throw new Stop(`git can't name an editor for the spec: ${named.stderr.trim()}. Set core.editor, or give the spec with --spec <file>.`)
+  return named.stdout.toString('utf8').trim()
 }
 
 function writerTask(spec: string, config: ProofConfig, gaps: string[] = []): string {
