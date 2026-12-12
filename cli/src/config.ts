@@ -62,8 +62,7 @@ export function parseConfig(text: string): ProofConfig {
     red: { failureTypes: textList(red.failureTypes, 'red.failureTypes', DEFAULTS.failureTypes), stubMarker },
     protectedPaths: textList(top.protectedPaths, 'protectedPaths', []),
     approvers: textList(top.approvers, 'approvers', []),
-    // Stub until CFG-5 is built: exemptPaths is allowed but not read yet.
-    exemptPaths: [],
+    exemptPaths: textList(top.exemptPaths, 'exemptPaths', []),
     mutation,
   }
 }
@@ -73,6 +72,12 @@ export function isProtected(config: ProofConfig, path: string): boolean {
   if (path === CONFIG_FILE) return true
   const patterns = [config.criteria, ...config.tests.paths, ...config.protectedPaths]
   return patterns.some((pattern) => matches(pattern, path))
+}
+
+/** SHORT-2: whether a path isn't app code. Criteria and test files never are. */
+export function isExempt(config: ProofConfig, path: string): boolean {
+  if (matches(config.criteria, path) || config.tests.paths.some((pattern) => matches(pattern, path))) return false
+  return config.exemptPaths.some((pattern) => matches(pattern, path))
 }
 
 /**
