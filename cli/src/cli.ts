@@ -14,11 +14,12 @@ const USAGE = `Usage:
   proof-first check --base <ref> [--head <ref>]   Run every check on the change from base to head (HEAD by default)
   proof-first hash [--base <ref>]                  Print the approval hash of the protected files committed at HEAD,
                                                    under the settings at <ref> (HEAD by default)
-  proof-first loop --spec <file> [--permission-mode <mode>]
-                                                   Turn a spec into criteria and failing tests on the branch
-                                                   proof-first/<spec name>, with Claude Code, and stop for your
-                                                   approval. Sessions run with <mode>: acceptEdits (the default),
-                                                   auto, bypassPermissions, manual, dontAsk or plan
+  proof-first [--spec <file>] [--permission-mode <mode>]
+                                                   Turn a spec into criteria and failing tests in your working tree,
+                                                   with Claude Code, and stop for your approval. Without --spec, git's
+                                                   editor opens for the spec. Sessions run with <mode>: acceptEdits
+                                                   (the default), auto, bypassPermissions, manual, dontAsk or plan.
+                                                   "proof-first loop" does the same.
 
 Exit codes: 0 no findings, 1 findings, 2 the command couldn't run.
 `
@@ -26,17 +27,14 @@ Exit codes: 0 no findings, 1 findings, 2 the command couldn't run.
 /** Runs "proof-first <command> ...". Resolves to the exit code. */
 export async function main(argv: string[], io: Io): Promise<number> {
   const [command, ...rest] = argv
-  if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
-    ;(command === undefined ? io.stderr : io.stdout)(USAGE)
-    return command === undefined ? 2 : 0
+  if (command === '--help' || command === '-h' || command === 'help') {
+    io.stdout(USAGE)
+    return 0
   }
-  if (command.startsWith('-')) {
-    io.stderr(`proof-first needs a command before its options: init, check, hash or loop.\n\n${USAGE}`)
-    return 2
-  }
-  // init reads its own options.
+  // With no command, or only options, proof-first runs the loop.
+  if (command === undefined || command.startsWith('-')) return loop(argv, io)
+  // init and loop read their own options.
   if (command === 'init') return init(rest, io)
-  // loop reads its own options.
   if (command === 'loop') return loop(rest, io)
   let options: Map<string, string>
   try {
