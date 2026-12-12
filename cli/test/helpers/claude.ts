@@ -26,9 +26,10 @@ export interface Call {
 /**
  * Puts a fake "claude" first on PATH. It records each call, then does what
  * the role asks: the test-writer writes criteria, tests and a stub into its
- * folder, the cheater writes a report saying nothing got through.
+ * folder, the cheater writes a report saying nothing got through. With idle,
+ * the test-writer exits 0 having written nothing.
  */
-export function fakeClaude(options: { exit?: number } = {}): { calls: () => Call[] } {
+export function fakeClaude(options: { exit?: number; idle?: boolean } = {}): { calls: () => Call[] } {
   const bin = tempDir('proof-first-bin-')
   const log = join(tempDir('proof-first-log-'), 'calls.jsonl')
   const files = JSON.stringify({ 'proof/criteria/add.md': CRITERIA, 'test/run.mjs': RUNNER, 'src/add.js': STUB })
@@ -46,7 +47,7 @@ const finish = () => {
   const report = process.env.PROOF_FIRST_REPORT ?? null
   fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), role, report, stdin }) + '\\n')
   if (${options.exit ?? 0} !== 0) process.exit(${options.exit ?? 0})
-  if (role === 'test-writer') {
+  if (role === 'test-writer' && !${options.idle ? 'true' : 'false'}) {
     for (const [file, text] of Object.entries(${files})) {
       fs.mkdirSync(path.dirname(file), { recursive: true })
       fs.writeFileSync(file, text)
