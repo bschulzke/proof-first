@@ -127,8 +127,8 @@ somewhere outside it is refused naming it.
 ## E2E-1: A project set up by `init` can prove a feature
 
 After `init`'s files are committed, a change that adds a criterion, its
-tests, a stub and enough caught cheats, then an approval commit signed with
-the key `init` was given, then the implementation, gets no findings from
+tests and a stub, then an approval commit signed with the key `init` was
+given, then the implementation, gets no findings from
 `check`. Signed with any other key, the same change has an `APPROVE-1`
 finding. Changing the workflow after approval is an `APPROVE-3` finding
 naming it.

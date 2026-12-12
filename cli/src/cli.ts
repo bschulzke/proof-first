@@ -27,6 +27,10 @@ export async function main(argv: string[], io: Io): Promise<number> {
     ;(command === undefined ? io.stderr : io.stdout)(USAGE)
     return command === undefined ? 2 : 0
   }
+  if (command.startsWith('-')) {
+    io.stderr(`proof-first needs a command before its options: init, check or hash.\n\n${USAGE}`)
+    return 2
+  }
   // init reads its own options.
   if (command === 'init') return init(rest, io)
   let options: Map<string, string>

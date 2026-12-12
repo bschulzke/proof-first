@@ -141,7 +141,7 @@ function testCommand(root: string, given: string | undefined): string {
     return typeof deps === 'object' && deps !== null && 'vitest' in deps
   })
   if (vitest && existsSync(join(root, 'package-lock.json'))) return VITEST_COMMAND
-  if (vitest) throw new Refused('--test-command is needed: this Vitest project has no package-lock.json for npm ci to install from')
+  if (vitest) throw new Refused('this Vitest project has no package-lock.json for npm ci to install from. Run npm install to create one, or pass --test-command')
   throw new Refused('--test-command is needed: the command that runs the tests and writes JUnit XML to $PROOF_FIRST_JUNIT')
 }
 

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { CHEATS, CRITERIA, type Fixture, IMPLEMENTATION, RUNNER, STUB } from './helpers/fixture.js'
+import { CRITERIA, type Fixture, IMPLEMENTATION, RUNNER, STUB } from './helpers/fixture.js'
 import { REF, WORKFLOW, cli, isolateHome, project, pubFile, read, runInit } from './helpers/init.js'
 
 isolateHome()
 
 /**
  * A project set up by init, with one feature proved on top: criteria, tests,
- * stub and caught cheats, an approval commit, then the implementation.
+ * and stub, an approval commit, then the implementation.
  */
 async function provedFeature(options: { sign?: 'approver' | 'stranger'; after?: (fixture: Fixture) => void } = {}) {
   const p: Fixture = project({ 'src/add.js': '// not written yet\n' })
@@ -16,12 +16,6 @@ async function provedFeature(options: { sign?: 'approver' | 'stranger'; after?: 
 
   p.write({ 'proof/criteria/add.md': CRITERIA, 'test/run.mjs': RUNNER, 'src/add.js': STUB })
   p.commit('Criteria, tests and stub for adding')
-  const patches: Record<string, string> = {}
-  for (const name of ['always-five', 'subtract', 'concat'] as const) {
-    patches[`proof/cheats/ADD-1/${name}.patch`] = p.patch({ 'src/add.js': CHEATS[name] })
-  }
-  p.write(patches)
-  p.commit('Cheats for adding')
 
   // The approval hash comes from proof-first itself, under the settings init wrote.
   const hashed = await cli(p.dir, 'hash')
