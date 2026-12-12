@@ -120,7 +120,10 @@ After the first test-writer session, exactly one cheater session runs,
 whatever it reports. Its folder holds the working tree's files as the
 first test-writer session left them and nothing else: no git history, no
 spec file and no test-writer report. Its task doesn't hold the spec either.
-Nothing it writes reaches the working tree.
+Nothing it writes reaches the working tree. Each session's report is in a
+folder of that session's own, so the folder around the cheater's report
+holds nothing from another session, and no session's report folder is
+inside another's.
 
 ## CHEATER-2: The cheater reports its gaps in its report
 
