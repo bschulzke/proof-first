@@ -122,7 +122,7 @@ describe('running with no command', () => {
     expect(editor.calls()).toHaveLength(1)
     expect(claude.calls().map((c) => c.role)).toEqual(['test-writer', 'cheater'])
     expect(filesIn(p.dir)['proof/criteria/add.md']).toBe(CRITERIA)
-    expect(ran.stdout).toMatch(/^Proof-Approved: [0-9a-f]{64}$/m)
+    expect(ran.stdout).toMatch(/^git commit -S --trailer "Proof-Approved: [0-9a-f]{64}"$/m)
   })
 
   it('[LOOP-1] runs the same way after the loop command', async () => {

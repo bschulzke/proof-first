@@ -8,7 +8,7 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { hashWithRules, readCriteria, testCommit } from './check.js'
+import { hashWithRules, protectedHash, readCriteria, testCommit } from './check.js'
 import type { Io } from './cli.js'
 import { CONFIG_FILE, ConfigError, matches, parseConfig } from './config.js'
 import { Repo, cleanEnv, run } from './git.js'
@@ -384,9 +384,42 @@ async function summarize(input: SummaryInput): Promise<{ text: string; findings:
   }
   if (findings.length > 0) lines.push('Findings:', ...findings.map((f) => `[${f.rule}] ${f.message}`), '')
 
-  lines.push('To approve, read the criteria and tests, then commit them in a commit signed with your key, whose message has this line:')
-  lines.push(`Proof-Approved: ${await hashWithRules(repo.dir, last, start)}`)
+  lines.push('To approve, read the criteria and tests, then commit them with:', approveCommand(await hashWithRules(repo.dir, last, start)))
   return { text: lines.join('\n') + '\n', findings: findings.length }
+}
+
+/** STOP-1, CLI-3: the command that approves the protected files as they are, and what it needs. */
+function approveCommand(hash: string): string {
+  return [
+    '',
+    `git commit -S --trailer "Proof-Approved: ${hash}"`,
+    '',
+    'The hash covers the protected files exactly as they are in the working tree, so the commit must hold them',
+    'all, unchanged. If you change one, run proof-first approve for a new command. --trailer needs git 2.32 or newer.',
+  ].join('\n')
+}
+
+/** CLI-3: "proof-first approve" prints the command that approves the working tree, and changes nothing. */
+export async function approve(argv: string[], io: Io): Promise<number> {
+  if (argv.length > 0) {
+    io.stderr(`proof-first: approve takes no arguments, not "${argv[0]}".\n`)
+    return 2
+  }
+  let work: string | null = null
+  try {
+    const root = await repoRoot(io.cwd)
+    const committed = (await new Repo(root).resolve('HEAD')) === null ? null : await new Repo(root).file('HEAD', CONFIG_FILE)
+    const config = committed === null ? await readSettings(root) : settingsFrom(committed.toString('utf8'))
+    work = await mkdtemp(join(tmpdir(), 'proof-first-approve-'))
+    const snapshots = await Snapshots.create(work, root)
+    io.stdout(`${approveCommand(await protectedHash(snapshots.repo, await snapshots.take(), config)).trimStart()}\n`)
+    return 0
+  } catch (error) {
+    io.stderr(`proof-first: ${error instanceof Stop ? error.message : error instanceof Error ? error.stack ?? error.message : String(error)}\n`)
+    return 2
+  } finally {
+    if (work) await rm(work, { recursive: true, force: true })
+  }
 }
 
 async function repoRoot(cwd: string): Promise<string> {
@@ -403,6 +436,10 @@ async function readSettings(root: string): Promise<ProofConfig> {
   } catch {
     throw new Stop(`There's no ${CONFIG_FILE} in this working tree. Run proof-first init first.`)
   }
+  return settingsFrom(text)
+}
+
+function settingsFrom(text: string): ProofConfig {
   try {
     return parseConfig(text)
   } catch (error) {

@@ -155,9 +155,12 @@ prints:
   test paths;
 - each finding of the RED, TRACE and JUNIT criteria for the working tree's
   files;
-- the line `Proof-Approved: <hash>`, with the approval hash of the
-  protected files as they are in the working tree, judged by the settings
-  at the start: the hash a commit of those files has.
+- the command that approves them, on a line of its own:
+  `git commit -S --trailer "Proof-Approved: <hash>"`, with the approval
+  hash of the protected files as they are in the working tree, judged by
+  the settings at the start: the hash a commit of those files has. Under
+  it, a note that the commit must hold the protected files exactly as they
+  are in the working tree, and that `--trailer` needs git 2.32 or newer.
 
 It exits 0 with no findings and 1 with findings.
 
