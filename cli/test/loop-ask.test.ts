@@ -306,6 +306,21 @@ describe('the spec in the editor', () => {
     expect(plain.calls()).toEqual([])
   })
 
+  it('[EDIT-1] core.editor wins over VISUAL and EDITOR', async () => {
+    fakeClaude()
+    const configured = fakeEditor()
+    const visual = fakeEditor()
+    const plain = fakeEditor()
+    const p = project(configured)
+    process.env.VISUAL = visual.command
+    process.env.EDITOR = plain.command
+    const ran = await cli(p.dir, fakeTerminal().terminal)
+    expect(ran.code).toBe(0)
+    expect(configured.calls()).toHaveLength(1)
+    expect(visual.calls()).toEqual([])
+    expect(plain.calls()).toEqual([])
+  })
+
   it('[EDIT-1] with only EDITOR set, uses it', async () => {
     fakeClaude()
     const plain = fakeEditor()
@@ -359,6 +374,17 @@ describe('the spec in the editor', () => {
     expect(prompt).toContain('Spec line K2P.')
     expect(prompt).not.toContain('Z9Q')
     expect(prompt).not.toContain('>8')
+  })
+
+  it('[EDIT-1] only the scissors line cuts the spec, not ">8" in the spec\'s own text', async () => {
+    const claude = fakeClaude()
+    const editor = fakeEditor({ replace: `Passwords need >8 characters, Q3T.\nMore after it, G6H.\n${SCISSORS}\nnote\n` })
+    const p = project(editor)
+    const ran = await cli(p.dir, fakeTerminal().terminal)
+    expect(ran.code).toBe(0)
+    const prompt = testWriterPrompt(claude)
+    expect(prompt).toContain('Passwords need >8 characters, Q3T.')
+    expect(prompt).toContain('More after it, G6H.')
   })
 
   it('[EDIT-1] without the scissors line, the whole file is the spec', async () => {
@@ -420,6 +446,19 @@ describe('the spec in the editor', () => {
     const file = editor.calls()[0]!.file
     expect(existsSync(file)).toBe(true)
     expect(readFileSync(file, 'utf8')).toContain('Keep this spec V7M.')
+    expect(ran.output).toContain(file)
+  })
+
+  it('[EDIT-1] the file is kept, with its path printed, when the test-writer changes nothing', async () => {
+    fakeClaude({ idle: true })
+    const editor = fakeEditor({ type: 'Keep this spec too, D4N.\n' })
+    const p = project(editor)
+    const ran = await cli(p.dir, fakeTerminal().terminal)
+    expect(ran.code).toBe(2)
+    expect(editor.calls()).toHaveLength(1)
+    const file = editor.calls()[0]!.file
+    expect(existsSync(file)).toBe(true)
+    expect(readFileSync(file, 'utf8')).toContain('Keep this spec too, D4N.')
     expect(ran.output).toContain(file)
   })
 
