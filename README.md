@@ -1,6 +1,6 @@
 # Proof-first project template
 
-Shared checks and starter files for projects where AI agents write the code and the owner reviews **proof, not code**. The owner approves the tests before the code exists, a separate session tries to break them, and CI flags any later change to them.
+Shared checks and starter files for projects where AI agents write the code and the owner reviews **proof, not code**. The owner approves the tests before the code exists, a separate session tries to cheat them, and CI flags any later change to them.
 
 Taken from the verification setup in [fractal_multiverse](https://github.com/bschulzke/fractal_multiverse), with everything specific to that stack left out.
 
@@ -9,9 +9,8 @@ Taken from the verification setup in [fractal_multiverse](https://github.com/bsc
 | Part | What it does |
 | --- | --- |
 | `actions/verification-guard` | Fails a pull request that changes a protected path until the owner adds `verification-approved`. Records exactly what was approved and revokes the approval if any of it changes. Runs on `pull_request_target`, so a PR can't edit it. |
-| `actions/adversary-report` | Fails a pull request that changes the approved tests unless it carries a current adversary report with no open gaps. The report goes stale the moment the tests change. |
 | `actions/mutation-score` | Optional. Fails when the score in a mutation-testing-elements JSON report (StrykerJS, Stryker.NET and others) is below the project's threshold. The project runs its own mutation tool. |
-| `template/` | What a project gets: the two workflows, `proof.config.json`, the rules for agents (`CLAUDE.md` block), the three role skills, `docs/verification.md` and a PR template. |
+| `template/` | What a project gets: the guard's workflow, `proof.config.json`, the rules for agents (`CLAUDE.md` block), the three role skills, `docs/verification.md` and a PR template. |
 | `scripts/init.mjs` | Copies `template/` into a project, pinned to one commit of this repo. |
 
 Every check reads its rules from the project's `proof.config.json` **at the pull request's base commit**, so a pull request can't loosen the rules that judge it. That file, `.github/`, `.claude/`, `CLAUDE.md` and `AGENTS.md` are always protected.
@@ -29,7 +28,7 @@ It never overwrites a file the project already has (it lists them for you to mer
 1. Fill in `proof.config.json`: which files are the owner-approved tests, and anything else to protect, such as the project's test runner config or lint config.
 2. In `docs/verification.md`, say what interface the tests use (an HTTP API, a CLI, exported functions).
 3. Open the setup as a pull request. Merge it once its own checks pass. The guard starts running on the pull request after that one, because it runs from the base branch.
-4. Make **Verification guard** and **Adversary report** required status checks on the default branch.
+4. Make **Verification guard** a required status check on the default branch.
 
 If this repo is private, other repos can only use its actions once you allow it: Settings, then Actions, then General, then Access.
 
@@ -39,11 +38,7 @@ If this repo is private, other repos can only use its actions once you allow it:
 | --- | --- | --- |
 | `defaultBranch` | The branch pull requests target. | `main` |
 | `protectedPaths` | Extra globs the owner must approve changes to. `*` stays in one folder, `**` crosses folders, a trailing `/` covers a whole folder. | `[]` |
-| `tests.paths` | The owner-approved tests. Protected, and the adversary report covers them. | `["tests/"]` |
-| `tests.specs` | Which of those files each criterion must name (test files, not helpers or fixtures). | `["tests/**"]` |
-| `tests.ignore` | Files under `tests.paths` the adversary report ignores, such as dependency manifests. | `package.json`, `package-lock.json` |
-| `adversary.reports` | Folder for adversary reports, `pr-<number>.md`. Protected. | `docs/adversary/` |
-| `adversary.minAttempts` | Fewest caught cheats a criterion needs to count as held. | `1` |
+| `tests.paths` | The owner-approved tests. Protected. | `["tests/"]` |
 | `mutation` | `{ "report": "<path>", "threshold": 80 }` to turn on the mutation score check, or `null`. | `null` |
 | `renovate` | `{ "autoBranchPrefix": "renovate/auto/" }` lets Renovate's automatic updates through the guard without approval, under strict conditions (see `guard.cjs`), or `null`. | `null` |
 

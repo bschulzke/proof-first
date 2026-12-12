@@ -105,8 +105,8 @@ function main(argv) {
       ...list('Already there, left alone (merge by hand):', r.skipped),
       '',
       'Next: fill in proof.config.json (which tests the owner approves, extra protected paths),',
-      'describe the tests’ interface in docs/verification.md, and make "Verification guard" and',
-      '"Adversary report" required checks on the default branch.',
+      'describe the tests’ interface in docs/verification.md, and make "Verification guard" a',
+      'required check on the default branch.',
     ].join('\n'),
   )
   return 0

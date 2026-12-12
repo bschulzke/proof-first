@@ -23,7 +23,7 @@ function configFile(cfg) {
 }
 
 describe('protected paths from proof.config.json', () => {
-  const cfg = config.normalize({ protectedPaths: ['**/tsconfig*.json'], tests: { paths: ['tests/acceptance/'], specs: ['tests/acceptance/**/*.spec.ts'] } })
+  const cfg = config.normalize({ protectedPaths: ['**/tsconfig*.json'], tests: { paths: ['tests/acceptance/'] } })
   const patterns = config.protectedGlobs(cfg)
   const isProtected = (f) => guard.matchProtected([f], patterns).length === 1
 
@@ -34,8 +34,8 @@ describe('protected paths from proof.config.json', () => {
     }
   })
 
-  test('protects the approved tests, the adversary reports and the project’s own paths', () => {
-    for (const f of ['tests/acceptance/trees/node-limit.spec.ts', 'docs/adversary/pr-50.md', 'client/tsconfig.app.json']) {
+  test('protects the approved tests and the project’s own paths', () => {
+    for (const f of ['tests/acceptance/trees/node-limit.spec.ts', 'client/tsconfig.app.json']) {
       assert.ok(isProtected(f), f)
     }
   })

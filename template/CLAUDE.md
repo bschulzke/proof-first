@@ -4,7 +4,7 @@
 `docs/verification.md` defines "done" for every change. Read it before starting any task.
 
 - The owner reviews **proof, not code**: plain-language acceptance criteria, tests the owner approved, and CI results.
-- Each feature is built by separate sessions with separate roles: a **test-writer** writes the criteria and tests, a fresh **adversary** tries to break them, and an **implementer** makes them pass. A session plays one role only. Role instructions are in `.claude/skills/`; load only the one your task names.
+- Each feature is built by separate sessions with separate roles: a **test-writer** writes the criteria and tests, a fresh **cheater** tries to cheat them, and an **implementer** makes them pass. A session plays one role only. Role instructions are in `.claude/skills/`; load only the one your task names.
 - Evidence comes from CI. Your own summary of what you did is a claim, not evidence; link to CI runs instead.
 
 ## Rules for every session
