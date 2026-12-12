@@ -54,5 +54,13 @@ Unknown settings are rejected, so a typo can't quietly switch a rule off.
 Every change here decides whether other projects' changes are trusted, so this repo runs its own guard on itself: every pull request needs the owner's approval. Projects pin a commit, so nothing changes for them until they move the pin.
 
 ```sh
-node --test   # every unit and end-to-end test
+node --test $(find actions scripts -name '*.test.*')   # the shared actions' tests
+```
+
+## The proof-first CLI (in progress)
+
+`cli/` holds the next version: a TypeScript command, `proof-first check`, that runs the same checks locally and in CI. Its criteria are in `cli/proof/criteria/check.md`. The tests are written and fail until the checks are built.
+
+```sh
+cd cli && npm ci && npm test
 ```

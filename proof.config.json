@@ -1,9 +1,26 @@
 {
   "$comment": "This repo's own settings. Everything here decides whether other projects' changes are trusted, so all of it is protected.",
   "defaultBranch": "master",
-  "protectedPaths": ["actions/", "template/", "scripts/", "README.md"],
+  "protectedPaths": [
+    "actions/",
+    "template/",
+    "scripts/",
+    "README.md",
+    "cli/proof/",
+    "cli/src/types.ts",
+    "cli/tsconfig.json",
+    "cli/vitest.config.ts"
+  ],
   "tests": {
-    "paths": ["actions/**/*.test.*", "scripts/*.test.mjs"],
-    "specs": ["actions/**/*.test.*", "scripts/*.test.mjs"]
+    "paths": [
+      "actions/**/*.test.*",
+      "scripts/*.test.mjs",
+      "cli/test/"
+    ],
+    "specs": [
+      "actions/**/*.test.*",
+      "scripts/*.test.mjs",
+      "cli/test/"
+    ]
   }
 }
