@@ -2,8 +2,8 @@
 // so no model runs. The loop works in the developer's working tree.
 // Written from proof/criteria/loop.md.
 
-import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AgentAdapter } from '../src/types.js'
 import { CONFIG, CRITERIA, RUNNER, STUB, runner, settings } from './helpers/fixture.js'
@@ -1082,5 +1082,43 @@ describe('the summary, closer', () => {
     const ran = await loopWith(fake.agent, p.dir, specFile(), fakeTerminal('y').terminal)
     expect(ran.code).toBe(0)
     expect(ran.stdout).toContain('src/other.js')
+  })
+})
+
+describe('report folders', () => {
+  it("[CHEATER-1] the folder around the cheater's report holds nothing from another session", async () => {
+    const p = loopProject()
+    let around: string[] | null = null
+    const fake = fakeAgent({
+      'test-writer': [
+        (dir, session) => {
+          firstTestWriter(dir, session)
+          writeFileSync(session.report, 'Test-writer report K4F.\n')
+        },
+      ],
+      cheater: [
+        (_dir, session) => {
+          around = readdirSync(dirname(session.report))
+          writeFileSync(session.report, 'Nothing got through.\n')
+        },
+      ],
+    })
+    expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
+    expect(around).toEqual([])
+  })
+
+  it("[CHEATER-1] every session's report is in a folder of its own, and none is inside another's", async () => {
+    const p = loopProject()
+    const fake = usualAgent()
+    expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
+    const folders = fake.seen.map((s) => dirname(s.session.report))
+    expect(folders).toHaveLength(3)
+    for (const [i, a] of folders.entries()) {
+      for (const [j, b] of folders.entries()) {
+        if (i === j) continue
+        const rel = relative(a, b)
+        expect(rel === '' || !(rel.startsWith('..') || rel.startsWith('/')), `${a} holds ${b}`).toBe(false)
+      }
+    }
   })
 })
