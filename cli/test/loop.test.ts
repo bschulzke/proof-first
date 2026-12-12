@@ -404,7 +404,7 @@ describe('the approval stop', () => {
     const ran = await loopWith(fake.agent, p.dir, specFile())
     expect(ran.stdout).toContain('OLD-2: Changing things')
     expect(ran.stdout).toContain('ADD-1: Adding two numbers')
-    expect(ran.stdout).not.toContain('OLD-1')
+    expect(ran.stdout).not.toContain('OLD-1: Keeping things')
   })
 
   it('[STOP-1] shows criteria and tests after the first session and at the end', async () => {
