@@ -149,7 +149,7 @@ describe('proof-first loop', () => {
     expect(ran.code).toBe(0)
     expect(fake.calls().map((c) => c.role)).toEqual(['test-writer', 'cheater'])
     expect(filesIn(p.dir)['proof/criteria/add.md']).toBe(CRITERIA)
-    expect(ran.stdout).toMatch(/^Proof-Approved: [0-9a-f]{64}$/m)
+    expect(ran.stdout).toMatch(/^git commit -S --trailer "Proof-Approved: [0-9a-f]{64}"$/m)
   })
 
   it('[ADAPT-1] stops with exit 2 naming the role when claude fails', async () => {

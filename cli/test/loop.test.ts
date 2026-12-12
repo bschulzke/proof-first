@@ -46,6 +46,9 @@ function gitState(p: Project) {
 /** A folder's real path, or the path itself when the folder is gone. */
 const real = (dir: string) => (existsSync(dir) ? realpathSync(dir) : dir)
 
+/** The command the loop prints for approval, with this hash, on a line of its own. */
+const approveLine = (hash: string) => new RegExp(`^git commit -S --trailer "Proof-Approved: ${hash}"$`, 'm')
+
 /** Protected files under the default settings, from APPROVE-2's definition. */
 const defaultProtected = (path: string) => path === CONFIG || path.startsWith('proof/criteria/') || path.startsWith('test/')
 
@@ -716,7 +719,7 @@ describe('the approval stop', () => {
     const ran = await loopWith(fake.agent, p.dir, specFile())
     expect(ran.code).toBe(0)
     commitWorkingTree(p)
-    expect(ran.stdout).toMatch(new RegExp(`^Proof-Approved: ${p.hash('HEAD', defaultProtected)}$`, 'm'))
+    expect(ran.stdout).toMatch(approveLine(p.hash('HEAD', defaultProtected)))
     expect(ran.stdout).not.toContain(p.hash('HEAD', (path) => defaultProtected(path) || path.startsWith('src/')))
   })
 
@@ -726,7 +729,16 @@ describe('the approval stop', () => {
     const fake = fakeAgent({ 'test-writer': [firstTestWriter], cheater: [nothingFound] })
     const ran = await loopWith(fake.agent, p.dir, specFile(), fakeTerminal('y').terminal)
     commitWorkingTree(p)
-    expect(ran.stdout).toMatch(new RegExp(`^Proof-Approved: ${p.hash('HEAD', defaultProtected)}$`, 'm'))
+    expect(ran.stdout).toMatch(approveLine(p.hash('HEAD', defaultProtected)))
+  })
+
+  it('[STOP-1] says the commit must hold the protected files as they are, and that --trailer needs git 2.32', async () => {
+    const p = loopProject()
+    const ran = await loopWith(fakeAgent({ 'test-writer': [firstTestWriter], cheater: [nothingFound] }).agent, p.dir, specFile())
+    expect(ran.code).toBe(0)
+    const after = ran.stdout.slice(ran.stdout.search(/^git commit -S --trailer/m))
+    expect(after).toMatch(/protected files/i)
+    expect(after).toContain('2.32')
   })
 
   it('[STOP-1] a test that passes on the stub is a RED-1 finding, with exit 1', async () => {

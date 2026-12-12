@@ -225,3 +225,15 @@ the commit to check. Without it, head is `HEAD`.
 `proof-first hash` prints the approval hash of the protected files as
 committed at `HEAD`, so the developer can put it in an approval commit.
 Changes that aren't committed don't change it.
+
+## CLI-3: `proof-first approve` prints the command that approves the working tree
+
+`proof-first approve` prints the same command and note as the loop's stop
+for approval (STOP-1), with the approval hash of the protected files as
+they are in the working tree, committed or not: the hash a commit of those
+files has. Which files are protected comes from the settings committed at
+`HEAD`, or from the working tree's settings when `HEAD` has none. It exits
+0 and changes nothing, in the working tree or in git. Outside a git
+repository, or with no settings at `HEAD` or in the working tree, it's
+refused with exit 2. Any argument is refused, naming it. The help lists
+the command.

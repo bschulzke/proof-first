@@ -253,7 +253,7 @@ function protectedEntries(entries: TreeEntry[], config: ProofConfig): Map<string
   return map
 }
 
-async function protectedHash(repo: Repo, commit: string, config: ProofConfig): Promise<string> {
+export async function protectedHash(repo: Repo, commit: string, config: ProofConfig): Promise<string> {
   const entries = (await repo.tree(commit)).filter((e) => e.type !== 'tree' && isProtected(config, e.path))
   const blobs = await repo.blobs(entries.filter((e) => e.type === 'blob').map((e) => e.sha))
   const files: SourceFile[] = entries.map((e) => ({ path: e.path, content: e.type === 'blob' ? blobs.get(e.sha)! : e.sha }))
