@@ -1,18 +1,18 @@
 // The loop's first slice, driven through runLoop with a fake agent adapter,
-// so no model runs. Written from proof/criteria/loop.md.
+// so no model runs. The loop works in the developer's working tree.
+// Written from proof/criteria/loop.md.
 
-import { execFileSync } from 'node:child_process'
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { CONFIG, CRITERIA, RUNNER, STUB, key, repoState, runner, settings } from './helpers/fixture.js'
+import { CONFIG, CRITERIA, RUNNER, STUB, runner, settings } from './helpers/fixture.js'
 import {
   GAP_1,
   GAP_2,
-  SPEC,
-  commitsAfter,
+  commitWorkingTree,
   fakeAgent,
-  filesAt,
+  fakeTerminal,
+  filesIn,
   firstTestWriter,
   fixingTestWriter,
   gapsFound,
@@ -26,91 +26,243 @@ import {
   writeIn,
 } from './helpers/loop.js'
 
-const BRANCH = 'proof-first/add'
+type Project = ReturnType<typeof loopProject>
 
-/** The approval hash of a commit, from APPROVE-2's definition, under a protected-file test. */
-function approvalHash(fixture: ReturnType<typeof loopProject>, ref: string, isProtected: (p: string) => boolean): string {
-  return fixture.hash(ref, isProtected)
+/** Everything git keeps apart from the working tree's files. */
+function gitState(p: Project) {
+  return {
+    head: p.git('rev-parse', 'HEAD'),
+    branch: p.git('branch', '--show-current'),
+    index: p.git('ls-files', '--stage'),
+    refs: p.git('for-each-ref', '--format=%(refname) %(objectname)'),
+    stash: p.git('stash', 'list'),
+    worktrees: p.git('worktree', 'list', '--porcelain'),
+    settings: p.git('config', '--local', '--list'),
+  }
 }
-const defaultProtected = (p: string) => p === CONFIG || p.startsWith('proof/criteria/') || p.startsWith('test/')
 
-describe('the branch', () => {
-  it('[LOOP-1] is made from the start commit and named for the spec', async () => {
+/** A folder's real path, or the path itself when the folder is gone. */
+const real = (dir: string) => (existsSync(dir) ? realpathSync(dir) : dir)
+
+/** Protected files under the default settings, from APPROVE-2's definition. */
+const defaultProtected = (path: string) => path === CONFIG || path.startsWith('proof/criteria/') || path.startsWith('test/')
+
+describe('the working tree', () => {
+  it("[TW-2] gets the test-writer's work, not committed or staged", async () => {
     const p = loopProject()
-    const start = p.git('rev-parse', 'HEAD')
+    const head = p.git('rev-parse', 'HEAD')
     const ran = await loopWith(usualAgent().agent, p.dir, specFile())
     expect(ran.code).toBe(0)
-    expect(p.git('merge-base', BRANCH, start)).toBe(start)
-    expect(commitsAfter(p, start, BRANCH).length).toBeGreaterThan(0)
+    const files = filesIn(p.dir)
+    expect(files['proof/criteria/add.md']).toContain('## ADD-2:')
+    expect(files['src/add.js']).toBe(STUB)
+    expect(p.git('rev-parse', 'HEAD')).toBe(head)
+    expect(p.git('diff', '--cached', '--name-only')).toBe('')
+    expect(p.git('status', '--porcelain=v1', '--untracked-files=all')).toContain('src/add.js')
   })
 
-  it('[LOOP-1] takes its name from the spec file without its extension, wherever the spec is', async () => {
-    const p = loopProject({ files: { 'specs/add-negatives.md': SPEC } })
-    const ran = await loopWith(usualAgent().agent, p.dir, 'specs/add-negatives.md')
-    expect(ran.code).toBe(0)
-    expect(p.git('branch', '--list', 'proof-first/add-negatives')).toContain('proof-first/add-negatives')
+  it('[TW-2] keeps what a session added, changed and removed', async () => {
+    const p = loopProject()
+    const fake = fakeAgent({
+      'test-writer': [
+        (dir, session) => {
+          firstTestWriter(dir, session)
+          writeIn(dir, { 'src/other.js': 'export const other = 3\n' })
+          rmSync(join(dir, 'README.md'))
+        },
+      ],
+      cheater: [nothingFound],
+    })
+    expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
+    const files = filesIn(p.dir)
+    expect(files['proof/criteria/add.md']).toBe(CRITERIA)
+    expect(files['test/run.mjs']).toBe(RUNNER)
+    expect(files['src/other.js']).toBe('export const other = 3\n')
+    expect(files['README.md']).toBeUndefined()
   })
 
-  it.each([
-    ['notes/login.txt', 'proof-first/login'],
-    ['notes/signup', 'proof-first/signup'],
-  ])('[LOOP-1] strips any extension: %s gives %s', async (spec, branch) => {
-    const p = loopProject({ files: { [spec]: SPEC } })
-    expect((await loopWith(usualAgent().agent, p.dir, spec)).code).toBe(0)
-    expect(p.git('branch', '--list', branch)).toContain(branch)
+  it('[TW-2] a first session that changes nothing stops the loop, naming the test-writer', async () => {
+    const p = loopProject()
+    const fake = fakeAgent({ cheater: [nothingFound] })
+    const ran = await loopWith(fake.agent, p.dir, specFile())
+    expect(ran.code).toBe(2)
+    expect(ran.stderr).toContain('test-writer')
+    expect(fake.roles()).toEqual(['test-writer'])
   })
 
-  it('[LOOP-1] works when run from a subfolder, with the spec relative to it', async () => {
-    const p = loopProject({ files: { 'src/specs/login.md': SPEC } })
-    const ran = await loopWith(usualAgent().agent, join(p.dir, 'src'), 'specs/login.md')
-    expect(ran.code).toBe(0)
-    expect(p.git('branch', '--list', 'proof-first/login')).toContain('proof-first/login')
+  it('[TW-2] with changes there at the start, a first session that changes nothing more still stops the loop', async () => {
+    const p = loopProject()
+    p.write({ 'src/other.js': 'export const other = 2\n' })
+    const fake = fakeAgent({ cheater: [nothingFound] })
+    const ran = await loopWith(fake.agent, p.dir, specFile(), fakeTerminal('y').terminal)
+    expect(ran.code).toBe(2)
+    expect(ran.stderr).toContain('test-writer')
+    expect(fake.roles()).toEqual(['test-writer'])
   })
 })
 
-describe('the developer checkout', () => {
-  const withoutRefs = (state: ReturnType<typeof repoState>) => ({ ...state, refs: undefined })
-  const refs = (state: ReturnType<typeof repoState>) => state.refs.split('\n').filter(Boolean)
-
-  it('[LOOP-2] is as it was, apart from the new branch', async () => {
+describe('git', () => {
+  it('[LOOP-2] is as it was after the loop reaches approval', async () => {
     const p = loopProject()
     p.git('branch', 'other')
-    p.write({ 'src/other.js': 'export const other = 2\n', 'notes.txt': 'mine\n' })
-    p.git('add', 'notes.txt')
-    p.write({ 'scratch.txt': 'untracked\n' })
-    const before = repoState(p)
+    p.git('tag', 'v1')
+    const before = gitState(p)
     const ran = await loopWith(usualAgent().agent, p.dir, specFile())
     expect(ran.code).toBe(0)
-    const after = repoState(p)
-    expect(withoutRefs(after)).toEqual(withoutRefs(before))
-    const added = refs(after).filter((r) => !refs(before).includes(r))
-    expect(added.map((r) => r.split(' ')[0])).toEqual([`refs/heads/${BRANCH}`])
-    expect(refs(before).every((r) => refs(after).includes(r))).toBe(true)
+    expect(gitState(p)).toEqual(before)
   })
 
   it('[LOOP-2] is as it was when the loop stops on an error', async () => {
     const p = loopProject()
-    p.write({ 'src/other.js': 'export const other = 2\n' })
-    const before = repoState(p)
+    const before = gitState(p)
     const fake = fakeAgent({ 'test-writer': [firstTestWriter] }) // the cheater writes no report
     const ran = await loopWith(fake.agent, p.dir, specFile())
     expect(ran.code).toBe(2)
-    expect(withoutRefs(repoState(p))).toEqual(withoutRefs(before))
-    expect(p.git('worktree', 'list', '--porcelain')).toBe(before.worktrees)
+    expect(gitState(p)).toEqual(before)
   })
 
-  it('[LOOP-2] never shows a session changes that are not committed', async () => {
+  it("[LOOP-2] keeps the developer's own changes, staged and not, beside the test-writer's work", async () => {
     const p = loopProject()
-    p.write({ 'src/other.js': 'export const other = 2\n', 'scratch.txt': 'untracked\n' })
-    p.git('add', 'src/other.js')
-    p.write({ 'README.md': '# Changed, not staged\n' })
+    p.write({ 'src/other.js': 'export const other = 2\n', 'notes.txt': 'staged note\n' })
+    p.git('add', 'notes.txt')
+    p.write({ 'README.md': '# Changed, not staged\n', 'scratch.txt': 'untracked\n' })
+    const before = gitState(p)
+    const ran = await loopWith(usualAgent().agent, p.dir, specFile(), fakeTerminal('y').terminal)
+    expect(ran.code).toBe(0)
+    expect(gitState(p)).toEqual(before)
+    const files = filesIn(p.dir)
+    expect(files['src/other.js']).toBe('export const other = 2\n')
+    expect(files['notes.txt']).toBe('staged note\n')
+    expect(files['README.md']).toBe('# Changed, not staged\n')
+    expect(files['scratch.txt']).toBe('untracked\n')
+    expect(files['proof/criteria/add.md']).toContain('## ADD-1:')
+  })
+
+  it('[LOOP-2] makes no branch', async () => {
+    const p = loopProject()
+    const before = p.git('for-each-ref', '--format=%(refname)')
+    expect((await loopWith(usualAgent().agent, p.dir, specFile())).code).toBe(0)
+    expect(p.git('for-each-ref', '--format=%(refname)')).toBe(before)
+  })
+})
+
+describe('a working tree with changes', () => {
+  it('[TREE-1] a clean working tree asks nothing', async () => {
+    const p = loopProject()
+    const t = fakeTerminal('n')
+    const ran = await loopWith(usualAgent().agent, p.dir, specFile(), t.terminal)
+    expect(ran.code).toBe(0)
+    expect(t.asked).toEqual([])
+  })
+
+  it.each([
+    ['a changed file', (p: Project) => p.write({ 'src/other.js': 'export const other = 2\n' }), 'src/other.js'],
+    [
+      'a staged file',
+      (p: Project) => {
+        p.write({ 'src/staged.js': 'export const staged = 1\n' })
+        p.git('add', 'src/staged.js')
+      },
+      'src/staged.js',
+    ],
+    ['a deleted file', (p: Project) => p.remove('README.md'), 'README.md'],
+    ['a new file', (p: Project) => p.write({ 'scratch-N4.txt': 'mine\n' }), 'scratch-N4.txt'],
+  ])('[TREE-1] %s is named, and the loop asks before going on', async (_what, change, named) => {
+    const p = loopProject()
+    change(p)
     const fake = usualAgent()
-    expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
-    const first = fake.seen[0]!
-    expect(first.session.role).toBe('test-writer')
-    expect(first.files['src/other.js']).toBe('export const other = 1\n')
-    expect(first.files['README.md']).toBe('# Adding\n')
-    expect(first.files['scratch.txt']).toBeUndefined()
+    const t = fakeTerminal('y')
+    const ran = await loopWith(fake.agent, p.dir, specFile(), t.terminal)
+    expect(t.asked).toHaveLength(1)
+    expect(ran.stderr + t.asked.join('\n')).toContain(named)
+    expect(ran.code).toBe(0)
+    expect(fake.roles()[0]).toBe('test-writer')
+  })
+
+  it.each(['y', 'yes', 'Y', 'YES', 'Yes'])('[TREE-1] %j goes on', async (answer) => {
+    const p = loopProject()
+    p.write({ 'src/other.js': 'export const other = 2\n' })
+    const fake = usualAgent()
+    const ran = await loopWith(fake.agent, p.dir, specFile(), fakeTerminal(answer).terminal)
+    expect(ran.code).toBe(0)
+    expect(fake.roles()).toEqual(['test-writer', 'cheater', 'test-writer'])
+  })
+
+  it.each([
+    ['n', 'n'],
+    ['no', 'no'],
+    ['an empty answer', ''],
+    ['another answer', 'sure'],
+    ['input that ends', null],
+  ])('[TREE-1] %s cancels the loop and changes nothing', async (_what, answer) => {
+    const p = loopProject()
+    p.write({ 'src/other.js': 'export const other = 2\n' })
+    const before = filesIn(p.dir)
+    const state = gitState(p)
+    const fake = usualAgent()
+    const ran = await loopWith(fake.agent, p.dir, specFile(), fakeTerminal(answer).terminal)
+    expect(ran.code).toBe(2)
+    expect(ran.stderr).toMatch(/cancel/i)
+    expect(fake.seen).toEqual([])
+    expect(filesIn(p.dir)).toEqual(before)
+    expect(gitState(p)).toEqual(state)
+  })
+
+  it('[TREE-1] without a terminal is refused, saying the working tree has changes not committed', async () => {
+    const p = loopProject()
+    p.write({ 'src/other.js': 'export const other = 2\n' })
+    const before = filesIn(p.dir)
+    const fake = usualAgent()
+    const ran = await loopWith(fake.agent, p.dir, specFile())
+    expect(ran.code).toBe(2)
+    expect(ran.stderr).toMatch(/commit/i)
+    expect(fake.seen).toEqual([])
+    expect(filesIn(p.dir)).toEqual(before)
+  })
+
+  it('[TREE-1] files git ignores are not changes', async () => {
+    const p = loopProject({ files: { '.gitignore': 'secret.env\n' } })
+    p.write({ 'secret.env': 'TOKEN=synthetic\n' })
+    const t = fakeTerminal('n')
+    const ran = await loopWith(usualAgent().agent, p.dir, specFile(), t.terminal)
+    expect(ran.code).toBe(0)
+    expect(t.asked).toEqual([])
+  })
+
+  it('[TREE-1] the spec file in the working tree is not a change', async () => {
+    const p = loopProject()
+    p.write({ 'specs/add.md': 'Add two numbers.\n' })
+    const t = fakeTerminal('n')
+    const ran = await loopWith(usualAgent().agent, p.dir, join(p.dir, 'specs/add.md'), t.terminal)
+    expect(ran.code).toBe(0)
+    expect(t.asked).toEqual([])
+  })
+
+  it('[TREE-1] the spec file is not a change but another new file beside it is', async () => {
+    const p = loopProject()
+    p.write({ 'specs/add.md': 'Add two numbers.\n', 'specs/later.md': 'Not yet.\n' })
+    const t = fakeTerminal('y')
+    const ran = await loopWith(usualAgent().agent, p.dir, 'specs/add.md', t.terminal)
+    expect(ran.code).toBe(0)
+    expect(t.asked).toHaveLength(1)
+    const shown = ran.stderr + t.asked.join('\n')
+    expect(shown).toContain('specs/later.md')
+    expect(shown).not.toContain('specs/add.md')
+  })
+
+  it.each([
+    ['a missing settings file', { settings: null }, (_p: Project) => specFile(), 'init'],
+    ['a missing spec file', {}, (p: Project) => join(p.dir, 'nothing-here.md'), 'nothing-here.md'],
+  ] as const)('[TREE-1][LOOP-1] asks nothing when refused for %s', async (_what, options, spec, named) => {
+    const p = loopProject(options)
+    p.write({ 'src/other.js': 'export const other = 2\n' })
+    const t = fakeTerminal('y')
+    const fake = usualAgent()
+    const ran = await loopWith(fake.agent, p.dir, spec(p), t.terminal)
+    expect(ran.code).toBe(2)
+    expect(ran.stderr).toContain(named)
+    expect(t.asked).toEqual([])
+    expect(fake.seen).toEqual([])
   })
 })
 
@@ -139,184 +291,103 @@ describe('the role instructions', () => {
     for (const seen of fake.seen) expect(seen.session.skill).toBe(skill(seen.session.role))
   })
 
-  it('[ROLE-1] are never written into the project or the branch', async () => {
+  it('[ROLE-1] are never written into the working tree', async () => {
     const p = loopProject()
-    const before = filesAt(p, 'HEAD')
+    const before = filesIn(p.dir)
     expect((await loopWith(usualAgent().agent, p.dir, specFile())).code).toBe(0)
     const firstLines = (['test-writer', 'cheater'] as const).map((r) => skill(r).split('\n')[0]!)
-    for (const [path, text] of Object.entries(filesAt(p, BRANCH))) {
+    for (const [path, text] of Object.entries(filesIn(p.dir))) {
       if (before[path] === text) continue
       for (const line of firstLines) expect(text, path).not.toContain(line)
     }
-    expect(Object.keys(filesAt(p, BRANCH)).some((path) => /skills?\//.test(path))).toBe(false)
   })
 })
 
 describe('the session folders', () => {
-  it('[ROLE-2] are outside the developer working tree and gone when the loop ends', async () => {
+  it('[ROLE-2] every test-writer session works at the top of the working tree, even when the loop runs from a subfolder', async () => {
+    const p = loopProject({ files: { 'src/specs/login.md': 'Log in.\n' } })
+    const fake = usualAgent()
+    expect((await loopWith(fake.agent, join(p.dir, 'src'), 'specs/login.md')).code).toBe(0)
+    const writers = fake.seen.filter((s) => s.session.role === 'test-writer')
+    expect(writers).toHaveLength(2)
+    for (const w of writers) expect(real(w.session.dir)).toBe(real(p.dir))
+  })
+
+  it('[ROLE-2] the cheater works outside the working tree, in a folder gone when the loop ends', async () => {
     const p = loopProject()
     const fake = usualAgent()
     expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
-    expect(fake.seen.length).toBe(3)
+    const cheater = fake.seen.find((s) => s.session.role === 'cheater')!
+    expect(relative(p.dir, cheater.session.dir).startsWith('..')).toBe(true)
+    expect(existsSync(cheater.session.dir)).toBe(false)
+  })
+
+  it('[ROLE-2] reports are outside the working tree and the session folder', async () => {
+    const p = loopProject()
+    const fake = usualAgent()
+    expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
     for (const seen of fake.seen) {
-      const inside = relative(p.dir, seen.session.dir)
-      expect(inside === '' || !inside.startsWith('..'), seen.session.dir).toBe(false)
-      expect(existsSync(seen.session.dir), seen.session.dir).toBe(false)
-      const report = relative(seen.session.dir, seen.session.report)
-      expect(report.startsWith('..'), seen.session.report).toBe(true)
+      expect(relative(p.dir, seen.session.report).startsWith('..'), seen.session.report).toBe(true)
+      expect(relative(seen.session.dir, seen.session.report).startsWith('..'), seen.session.report).toBe(true)
     }
   })
 
-  it('[ROLE-2] are gone when the loop stops on an error', async () => {
-    const p = loopProject()
-    const fake = fakeAgent({ 'test-writer': [firstTestWriter] })
-    expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(2)
-    for (const seen of fake.seen) expect(existsSync(seen.session.dir), seen.session.dir).toBe(false)
-  })
-
-  it.each(['test-writer', 'cheater'] as const)('[ROLE-2] are gone when the %s session fails', async (role) => {
+  it('[ROLE-2] the cheater folder is gone when the cheater session fails', async () => {
     const p = loopProject()
     const dirs: string[] = []
     const ran = await loopWith(
       {
         async run(session) {
-          dirs.push(session.dir)
-          if (session.role === role) throw new Error(`The ${role} session failed`)
-          if (session.role === 'test-writer') firstTestWriter(session.dir, session)
+          if (session.role === 'cheater') {
+            dirs.push(session.dir)
+            throw new Error('The cheater session failed')
+          }
+          firstTestWriter(session.dir, session)
         },
       },
       p.dir,
       specFile(),
     )
     expect(ran.code).toBe(2)
-    expect(ran.stderr).toContain(role)
-    expect(dirs.length).toBeGreaterThan(0)
-    for (const dir of dirs) expect(existsSync(dir), dir).toBe(false)
+    expect(ran.stderr).toContain('cheater')
+    expect(dirs).toHaveLength(1)
+    expect(existsSync(dirs[0]!)).toBe(false)
   })
 
-  it("[ROLE-2] the loop never signs its commits, even when the developer's global git settings sign", async () => {
+  it('[ROLE-2] the cheater folder is gone when the cheater writes no report', async () => {
     const p = loopProject()
-    const global = join(tempDir('proof-first-global-'), 'gitconfig')
-    writeFileSync(global, `[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n[user]\n\tsigningkey = ${key('approver').file}\n`)
-    const saved = process.env.GIT_CONFIG_GLOBAL
-    process.env.GIT_CONFIG_GLOBAL = global
-    const start = p.git('rev-parse', 'HEAD')
-    try {
-      expect((await loopWith(usualAgent().agent, p.dir, specFile())).code).toBe(0)
-    } finally {
-      if (saved === undefined) delete process.env.GIT_CONFIG_GLOBAL
-      else process.env.GIT_CONFIG_GLOBAL = saved
-    }
-    const commits = commitsAfter(p, start, BRANCH)
-    expect(commits.length).toBe(2)
-    for (const sha of commits) expect(p.git('cat-file', 'commit', sha)).not.toMatch(/^gpgsig /m)
-  })
-
-  it('[ROLE-2] the loop never signs its commits, even when git is set to sign', async () => {
-    const p = loopProject()
-    p.git('config', 'commit.gpgsign', 'true')
-    p.git('config', 'user.signingkey', key('approver').file)
-    const start = p.git('rev-parse', 'HEAD')
-    expect((await loopWith(usualAgent().agent, p.dir, specFile())).code).toBe(0)
-    const commits = commitsAfter(p, start, BRANCH)
-    expect(commits.length).toBe(2)
-    for (const sha of commits) expect(p.git('cat-file', 'commit', sha)).not.toMatch(/^gpgsig /m)
+    const fake = fakeAgent({ 'test-writer': [firstTestWriter] })
+    expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(2)
+    const cheater = fake.seen.find((s) => s.session.role === 'cheater')!
+    expect(existsSync(cheater.session.dir)).toBe(false)
   })
 })
 
 describe('the test-writer', () => {
-  it('[TW-1] runs first, on a checkout of the branch, with the spec exactly as written', async () => {
+  it('[TW-1] runs first, with the spec exactly as written', async () => {
     const p = loopProject()
     const spec = 'Add two numbers.\r\n\r\n  - negatives too: -2 + -3 = -5  \n\n$HOME `x` "quoted"\n'
     const fake = usualAgent()
     expect((await loopWith(fake.agent, p.dir, specFile(spec))).code).toBe(0)
     const first = fake.seen[0]!
     expect(first.session.role).toBe('test-writer')
-    expect(first.hasGit).toBe(true)
-    expect(first.branch).toBe(BRANCH)
     expect(first.session.task).toContain(spec)
   })
 
-  it('[TW-1] is told the criteria folder, the test paths and the stub marker from the start commit settings', async () => {
-    const p = loopProject({
-      settings: settings({ criteria: 'docs/criteria/', tests: { command: 'node test/run.mjs', paths: ['tests/unit/', 'tests/e2e/'] }, red: { stubMarker: 'STUB: not built' } }),
+  it('[TW-1] is told the criteria folder, the test paths and the stub marker from the settings at the start, committed or not', async () => {
+    const p = loopProject()
+    p.write({
+      [CONFIG]: JSON.stringify(
+        settings({ criteria: 'docs/criteria/', tests: { command: 'node test/run.mjs', paths: ['tests/unit/', 'tests/e2e/'] }, red: { stubMarker: 'STUB: not built' } }),
+      ),
     })
-    p.write({ [CONFIG]: JSON.stringify(settings({ criteria: 'elsewhere/' })) })
     const fake = fakeAgent({ cheater: [nothingFound], 'test-writer': [(dir) => writeIn(dir, { 'docs/criteria/add.md': CRITERIA })] })
-    await loopWith(fake.agent, p.dir, specFile())
+    await loopWith(fake.agent, p.dir, specFile(), fakeTerminal('y').terminal)
     const task = fake.seen[0]!.session.task
     expect(task).toContain('docs/criteria/')
     expect(task).toContain('tests/unit/')
     expect(task).toContain('tests/e2e/')
     expect(task).toContain('STUB: not built')
-    expect(task).not.toContain('elsewhere/')
-  })
-
-  it('[TW-2] everything the session added, changed or removed is committed on the branch', async () => {
-    const p = loopProject()
-    const fake = fakeAgent({
-      'test-writer': [
-        (dir) => {
-          firstTestWriter(dir, null as never)
-          writeIn(dir, { 'src/other.js': 'export const other = 3\n' })
-          rmSync(join(dir, 'README.md'))
-        },
-      ],
-      cheater: [nothingFound],
-    })
-    expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
-    const files = filesAt(p, BRANCH)
-    expect(files['proof/criteria/add.md']).toBe(CRITERIA)
-    expect(files['test/run.mjs']).toBe(RUNNER)
-    expect(files['src/add.js']).toBe(STUB)
-    expect(files['src/other.js']).toBe('export const other = 3\n')
-    expect(files['README.md']).toBeUndefined()
-  })
-
-  it('[TW-2] work the session committed itself and work it left uncommitted both end up on the branch', async () => {
-    const p = loopProject()
-    const fake = fakeAgent({
-      'test-writer': [
-        (dir) => {
-          writeIn(dir, { 'proof/criteria/add.md': CRITERIA })
-          execFileSync('git', ['add', '-A'], { cwd: dir })
-          execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'Criteria'], { cwd: dir })
-          writeIn(dir, { 'test/run.mjs': RUNNER, 'src/add.js': STUB })
-        },
-      ],
-      cheater: [nothingFound],
-    })
-    expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
-    const files = filesAt(p, BRANCH)
-    expect(files['proof/criteria/add.md']).toBe(CRITERIA)
-    expect(files['test/run.mjs']).toBe(RUNNER)
-    expect(files['src/add.js']).toBe(STUB)
-  })
-
-  it('[TW-2] a session that commits all its work itself is not taken for one that did nothing', async () => {
-    const p = loopProject()
-    const fake = fakeAgent({
-      'test-writer': [
-        (dir, session) => {
-          firstTestWriter(dir, session)
-          execFileSync('git', ['add', '-A'], { cwd: dir })
-          execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'All of it'], { cwd: dir })
-        },
-      ],
-      cheater: [nothingFound],
-    })
-    expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
-    expect(fake.roles()).toEqual(['test-writer', 'cheater'])
-    expect(filesAt(p, BRANCH)['proof/criteria/add.md']).toBe(CRITERIA)
-  })
-
-  it('[TW-2] a first session that changes nothing stops the loop, naming the test-writer', async () => {
-    const p = loopProject()
-    const fake = fakeAgent({ cheater: [nothingFound] })
-    const ran = await loopWith(fake.agent, p.dir, specFile())
-    expect(ran.code).toBe(2)
-    expect(ran.stderr).toContain('test-writer')
-    expect(fake.roles()).toEqual(['test-writer'])
   })
 })
 
@@ -335,21 +406,39 @@ describe('the cheater', () => {
     expect(fake.roles()).toEqual(['test-writer', 'cheater'])
   })
 
-  it("[CHEATER-1] gets exactly the files of the test-writer's commit, with no git history", async () => {
+  it('[CHEATER-1] gets exactly the working tree files the first test-writer left, with no git history', async () => {
     const p = loopProject()
-    const start = p.git('rev-parse', 'HEAD')
-    const fake = usualAgent()
+    let afterFirst: Record<string, string> = {}
+    const fake = fakeAgent({
+      'test-writer': [
+        (dir, session) => {
+          firstTestWriter(dir, session)
+          afterFirst = filesIn(dir)
+        },
+      ],
+      cheater: [nothingFound],
+    })
     expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
     const cheater = fake.seen.find((s) => s.session.role === 'cheater')!
-    const first = commitsAfter(p, start, BRANCH)[0]!
     expect(cheater.hasGit).toBe(false)
     expect(cheater.branch === null || cheater.branch === '').toBe(true)
-    expect(cheater.files).toEqual(filesAt(p, first))
+    expect(cheater.files).toEqual(afterFirst)
   })
 
-  it("[CHEATER-1] never sees the spec or the test-writer's report", async () => {
+  it("[CHEATER-1] gets the developer's uncommitted files too, but not ones git ignores", async () => {
+    const p = loopProject({ files: { '.gitignore': 'secret.env\n' } })
+    p.write({ 'src/other.js': 'export const other = 2\n', 'scratch.txt': 'untracked\n', 'secret.env': 'TOKEN=synthetic\n' })
+    const fake = fakeAgent({ 'test-writer': [firstTestWriter], cheater: [nothingFound] })
+    expect((await loopWith(fake.agent, p.dir, specFile(), fakeTerminal('y').terminal)).code).toBe(0)
+    const cheater = fake.seen.find((s) => s.session.role === 'cheater')!
+    expect(cheater.files['src/other.js']).toBe('export const other = 2\n')
+    expect(cheater.files['scratch.txt']).toBe('untracked\n')
+    expect(cheater.files['secret.env']).toBeUndefined()
+  })
+
+  it("[CHEATER-1] never sees the spec, the spec file in the tree or the test-writer's report", async () => {
     const p = loopProject()
-    const spec = 'Add two numbers. Secret spec marker 7Q2.\n'
+    p.write({ 'specs/add.md': 'Add two numbers. Secret spec marker 7Q2.\n' })
     const fake = fakeAgent({
       'test-writer': [
         (dir, session) => {
@@ -359,17 +448,17 @@ describe('the cheater', () => {
       ],
       cheater: [nothingFound],
     })
-    expect((await loopWith(fake.agent, p.dir, specFile(spec))).code).toBe(0)
+    expect((await loopWith(fake.agent, p.dir, 'specs/add.md')).code).toBe(0)
     const cheater = fake.seen.find((s) => s.session.role === 'cheater')!
+    expect(cheater.files['specs/add.md']).toBeUndefined()
     for (const marker of ['7Q2', 'Z9K']) {
       expect(cheater.session.task).not.toContain(marker)
       for (const [path, text] of Object.entries(cheater.files)) expect(text, path).not.toContain(marker)
     }
   })
 
-  it('[CHEATER-1] nothing it writes reaches the branch', async () => {
+  it('[CHEATER-1] nothing it writes reaches the working tree', async () => {
     const p = loopProject()
-    const start = p.git('rev-parse', 'HEAD')
     const fake = fakeAgent({
       'test-writer': [firstTestWriter],
       cheater: [
@@ -380,9 +469,7 @@ describe('the cheater', () => {
       ],
     })
     expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
-    const commits = commitsAfter(p, start, BRANCH)
-    expect(commits.length).toBe(1)
-    const files = filesAt(p, BRANCH)
+    const files = filesIn(p.dir)
     expect(files['src/add.js']).toBe(STUB)
     expect(files['cheat.txt']).toBeUndefined()
   })
@@ -393,12 +480,12 @@ describe('the cheater', () => {
       'test-writer': [firstTestWriter, fixingTestWriter],
       cheater: [(_dir, session) => writeFileSync(session.report, `Two cheats got through.\n${GAP_1}\nnot a gap line\n${GAP_2}\n`)],
     })
-    const ran = await loopWith(fake.agent, p.dir, specFile())
-    expect(ran.code).toBe(0)
+    expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
     const second = fake.seen[2]!.session
     expect(second.role).toBe('test-writer')
     expect(second.task).toContain(GAP_1)
     expect(second.task).toContain(GAP_2)
+    expect(second.task).not.toContain('not a gap line')
   })
 
   it('[CHEATER-2] a gap line counts whatever follows the "- "', async () => {
@@ -423,32 +510,26 @@ describe('the cheater', () => {
     expect(fake.roles()).toEqual(['test-writer', 'cheater'])
   })
 
-  it("[CHEATER-2] no report stops the loop naming the cheater, and the branch keeps the test-writer's commit", async () => {
+  it("[CHEATER-2] no report stops the loop naming the cheater, and the working tree keeps the test-writer's work", async () => {
     const p = loopProject()
-    const start = p.git('rev-parse', 'HEAD')
     const fake = fakeAgent({ 'test-writer': [firstTestWriter, fixingTestWriter] })
     const ran = await loopWith(fake.agent, p.dir, specFile())
     expect(ran.code).toBe(2)
     expect(ran.stderr).toContain('cheater')
     expect(fake.roles()).toEqual(['test-writer', 'cheater'])
-    expect(commitsAfter(p, start, BRANCH).length).toBe(1)
-    expect(filesAt(p, BRANCH)['proof/criteria/add.md']).toBe(CRITERIA)
+    expect(filesIn(p.dir)['proof/criteria/add.md']).toBe(CRITERIA)
   })
 })
 
 describe('the gaps going back', () => {
-  it('[FIX-1] a second test-writer session works on the branch and its work is a second commit', async () => {
+  it("[FIX-1] a second test-writer session works on the first one's work, in the working tree", async () => {
     const p = loopProject()
-    const start = p.git('rev-parse', 'HEAD')
     const fake = usualAgent()
     expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
     const second = fake.seen[2]!
-    expect(second.branch).toBe(BRANCH)
+    expect(real(second.session.dir)).toBe(real(p.dir))
     expect(second.files['proof/criteria/add.md']).toBe(CRITERIA)
-    const commits = commitsAfter(p, start, BRANCH)
-    expect(commits.length).toBe(2)
-    expect(filesAt(p, BRANCH)['proof/criteria/add.md']).toContain('## ADD-2:')
-    expect(filesAt(p, commits[0]!)['proof/criteria/add.md']).toBe(CRITERIA)
+    expect(filesIn(p.dir)['proof/criteria/add.md']).toContain('## ADD-2:')
   })
 
   it('[FIX-1] there is never a third test-writer session', async () => {
@@ -460,17 +541,15 @@ describe('the gaps going back', () => {
 
   it('[FIX-1] a second session that changes nothing still reaches approval', async () => {
     const p = loopProject()
-    const start = p.git('rev-parse', 'HEAD')
     const fake = fakeAgent({ 'test-writer': [firstTestWriter], cheater: [gapsFound] })
     const ran = await loopWith(fake.agent, p.dir, specFile())
     expect(ran.code).toBe(0)
     expect(fake.roles()).toEqual(['test-writer', 'cheater', 'test-writer'])
-    expect(commitsAfter(p, start, BRANCH).length).toBe(1)
   })
 })
 
 describe('the approval stop', () => {
-  it('[STOP-1] lists each criterion the branch added, as ID: title', async () => {
+  it('[STOP-1] lists each criterion added, as ID: title', async () => {
     const p = loopProject()
     const ran = await loopWith(usualAgent().agent, p.dir, specFile())
     expect(ran.code).toBe(0)
@@ -478,7 +557,7 @@ describe('the approval stop', () => {
     expect(ran.stdout).toContain('ADD-2: Adding a positive and a negative')
   })
 
-  it('[STOP-1] lists a criterion the branch changed, and not one it left alone', async () => {
+  it('[STOP-1] lists a criterion changed since the start, and not one left alone', async () => {
     const p = loopProject({
       files: {
         'proof/criteria/old.md': '# Old\n\n## OLD-1: Keeping things\n\nKept as is.\n\n## OLD-2: Changing things\n\nBefore.\n',
@@ -496,6 +575,15 @@ describe('the approval stop', () => {
     })
     const ran = await loopWith(fake.agent, p.dir, specFile())
     expect(ran.stdout).toContain('OLD-2: Changing things')
+    expect(ran.stdout).toContain('ADD-1: Adding two numbers')
+    expect(ran.stdout).not.toContain('OLD-1: Keeping things')
+  })
+
+  it("[STOP-1] doesn't list a criterion the developer changed before the start and no session touched", async () => {
+    const p = loopProject({ files: { 'proof/criteria/old.md': '# Old\n\n## OLD-1: Keeping things\n\nBefore.\n' } })
+    p.write({ 'proof/criteria/old.md': '# Old\n\n## OLD-1: Keeping things\n\nChanged by the developer.\n' })
+    const fake = fakeAgent({ 'test-writer': [firstTestWriter], cheater: [nothingFound] })
+    const ran = await loopWith(fake.agent, p.dir, specFile(), fakeTerminal('y').terminal)
     expect(ran.stdout).toContain('ADD-1: Adding two numbers')
     expect(ran.stdout).not.toContain('OLD-1: Keeping things')
   })
@@ -535,13 +623,16 @@ describe('the approval stop', () => {
     expect(ran.stdout).toContain('Left open: overflow past MAX_SAFE_INTEGER, R2Y.')
   })
 
-  it('[STOP-1] names each file the branch changed outside the criteria and the tests', async () => {
+  it('[STOP-1] names each file changed since the start outside the criteria and the tests', async () => {
     const p = loopProject()
     const fake = fakeAgent({
       'test-writer': [
         (dir, session) => {
           firstTestWriter(dir, session)
-          writeIn(dir, { 'src/types.d.ts': 'export type Add = (a: number, b: number) => number\n', [CONFIG]: JSON.stringify(settings({ protectedPaths: ['src/types.d.ts'] }), null, 2) + '\n' })
+          writeIn(dir, {
+            'src/types.d.ts': 'export type Add = (a: number, b: number) => number\n',
+            [CONFIG]: JSON.stringify(settings({ protectedPaths: ['src/types.d.ts'] }), null, 2) + '\n',
+          })
         },
       ],
       cheater: [nothingFound],
@@ -567,6 +658,16 @@ describe('the approval stop', () => {
     expect(ran.stdout).toContain('src/add.js')
   })
 
+  it("[STOP-1] doesn't name a file the developer changed before the start", async () => {
+    const p = loopProject()
+    p.write({ 'src/mine-H3.js': 'export const mine = 1\n' })
+    const fake = fakeAgent({ 'test-writer': [firstTestWriter], cheater: [nothingFound] })
+    const ran = await loopWith(fake.agent, p.dir, specFile(), fakeTerminal('y').terminal)
+    expect(ran.code).toBe(0)
+    expect(ran.stdout).toContain('src/add.js')
+    expect(ran.stdout).not.toContain('src/mine-H3.js')
+  })
+
   it('[STOP-1] runs the tests with a results path outside the copy and no file there yet, as check does', async () => {
     const guard = [
       "const p = require('path'), fs = require('fs'), f = process.env.PROOF_FIRST_JUNIT;",
@@ -581,33 +682,48 @@ describe('the approval stop', () => {
     expect(ran.stdout).toMatch(/^Tests: 2 → 2$/m)
   })
 
-  it('[STOP-1] names the branch and gives the approval hash under the start commit settings', async () => {
+  it('[STOP-1] runs the tests on a copy, leaving nothing behind in the working tree', async () => {
+    const p = loopProject()
+    const marking = "import { writeFileSync as mark } from 'node:fs'\nmark('ran-here.txt', 'x')\n"
+    const fake = fakeAgent({
+      'test-writer': [
+        (dir, session) => {
+          firstTestWriter(dir, session)
+          writeIn(dir, { 'test/run.mjs': marking + RUNNER })
+        },
+      ],
+      cheater: [nothingFound],
+    })
+    expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
+    expect(existsSync(join(p.dir, 'ran-here.txt'))).toBe(false)
+  })
+
+  it('[STOP-1] gives the approval hash a commit of the working tree would have, under the settings at the start', async () => {
     const p = loopProject()
     const fake = fakeAgent({
       'test-writer': [
         (dir, session) => {
           firstTestWriter(dir, session)
-          // At head this would also protect src/add.js, but the start commit's settings judge the approval.
+          // This would also protect src/, but the settings at the start judge the approval.
           writeIn(dir, { [CONFIG]: JSON.stringify(settings({ protectedPaths: ['src/'] }), null, 2) + '\n' })
         },
       ],
       cheater: [nothingFound],
     })
     const ran = await loopWith(fake.agent, p.dir, specFile())
-    expect(ran.stdout).toContain(BRANCH)
-    const hash = approvalHash(p, BRANCH, defaultProtected)
-    expect(ran.stdout).toMatch(new RegExp(`^Proof-Approved: ${hash}$`, 'm'))
-    expect(ran.stdout).not.toContain(approvalHash(p, BRANCH, (path) => defaultProtected(path) || path.startsWith('src/')))
+    expect(ran.code).toBe(0)
+    commitWorkingTree(p)
+    expect(ran.stdout).toMatch(new RegExp(`^Proof-Approved: ${p.hash('HEAD', defaultProtected)}$`, 'm'))
+    expect(ran.stdout).not.toContain(p.hash('HEAD', (path) => defaultProtected(path) || path.startsWith('src/')))
   })
 
-  it('[STOP-1] reaches approval with exit 0 and makes no approval commit', async () => {
-    const p = loopProject()
-    const start = p.git('rev-parse', 'HEAD')
-    const ran = await loopWith(usualAgent().agent, p.dir, specFile())
-    expect(ran.code).toBe(0)
-    for (const sha of commitsAfter(p, start, BRANCH)) {
-      expect(p.git('log', '-1', '--format=%B', sha)).not.toMatch(/Proof-Approved:/)
-    }
+  it("[STOP-1] the hash counts the developer's uncommitted protected files as they are", async () => {
+    const p = loopProject({ files: { 'proof/criteria/old.md': '# Old\n\n## OLD-1: Keeping things\n\nBefore.\n', 'test/old.mjs': '// old\n' } })
+    p.write({ 'proof/criteria/old.md': '# Old\n\n## OLD-1: Keeping things\n\nChanged by the developer.\n' })
+    const fake = fakeAgent({ 'test-writer': [firstTestWriter], cheater: [nothingFound] })
+    const ran = await loopWith(fake.agent, p.dir, specFile(), fakeTerminal('y').terminal)
+    commitWorkingTree(p)
+    expect(ran.stdout).toMatch(new RegExp(`^Proof-Approved: ${p.hash('HEAD', defaultProtected)}$`, 'm'))
   })
 
   it('[STOP-1] a test that passes on the stub is a RED-1 finding, with exit 1', async () => {
@@ -642,7 +758,10 @@ describe('the approval stop', () => {
         (dir) =>
           writeIn(dir, {
             'proof/criteria/add.md': CRITERIA + '\n## ADD-2: Adding zero\n\n0 plus 4 is 4.\n',
-            'test/run.mjs': runner([['[ADD-1] adds two numbers', 2, 3, 5], ['adds with no tag', 1, 1, 2]]),
+            'test/run.mjs': runner([
+              ['[ADD-1] adds two numbers', 2, 3, 5],
+              ['adds with no tag', 1, 1, 2],
+            ]),
             'src/add.js': STUB,
           }),
       ],
@@ -667,7 +786,7 @@ describe('the approval stop', () => {
     expect(ran.stdout).toContain('JUNIT-2')
   })
 
-  it('[STOP-1] judges the last commit, not the first', async () => {
+  it('[STOP-1] judges the working tree at the end, not after the first session', async () => {
     const p = loopProject()
     const fake = fakeAgent({
       'test-writer': [
@@ -683,26 +802,38 @@ describe('the approval stop', () => {
 })
 
 describe('refusals', () => {
-  const branches = (p: ReturnType<typeof loopProject>) => p.git('branch', '--list', 'proof-first/*')
-
-  it('[LOOP-1] is refused naming init when the start commit has no settings file', async () => {
+  it('[LOOP-1] is refused naming init when the working tree has no settings file', async () => {
     const p = loopProject({ settings: null })
-    p.write({ [CONFIG]: JSON.stringify(settings()) }) // there, but not committed
+    const before = filesIn(p.dir)
     const fake = usualAgent()
     const ran = await loopWith(fake.agent, p.dir, specFile())
     expect(ran.code).toBe(2)
     expect(ran.stderr).toContain('init')
     expect(fake.seen).toEqual([])
-    expect(branches(p)).toBe('')
+    expect(filesIn(p.dir)).toEqual(before)
+  })
+
+  it('[LOOP-1] uses a settings file that is in the working tree but not committed', async () => {
+    const p = loopProject({ settings: null })
+    p.write({ [CONFIG]: JSON.stringify(settings()) })
+    const fake = usualAgent()
+    const ran = await loopWith(fake.agent, p.dir, specFile(), fakeTerminal('y').terminal)
+    expect(ran.code).toBe(0)
+    expect(fake.roles()[0]).toBe('test-writer')
+  })
+
+  it('[LOOP-1] is refused outside a git repository', async () => {
+    const fake = usualAgent()
+    const ran = await loopWith(fake.agent, tempDir('proof-first-no-repo-'), specFile())
+    expect(ran.code).toBe(2)
+    expect(fake.seen).toEqual([])
   })
 
   it('[LOOP-1] refuses a missing spec file, naming it', async () => {
     const p = loopProject()
-    const missing = join(p.dir, 'specs', 'nothing-here.md')
-    const ran = await loopWith(usualAgent().agent, p.dir, missing)
+    const ran = await loopWith(usualAgent().agent, p.dir, join(p.dir, 'specs', 'nothing-here.md'))
     expect(ran.code).toBe(2)
     expect(ran.stderr).toContain('nothing-here.md')
-    expect(branches(p)).toBe('')
   })
 
   it('[LOOP-1] refuses a spec that holds only whitespace, naming it', async () => {
@@ -710,18 +841,5 @@ describe('refusals', () => {
     const ran = await loopWith(usualAgent().agent, p.dir, specFile(' \n\t\n', 'blank.md'))
     expect(ran.code).toBe(2)
     expect(ran.stderr).toContain('blank.md')
-    expect(branches(p)).toBe('')
-  })
-
-  it('[LOOP-1] refuses a branch that already exists, naming it, and leaves it alone', async () => {
-    const p = loopProject()
-    p.git('branch', BRANCH)
-    const was = p.git('rev-parse', BRANCH)
-    const fake = usualAgent()
-    const ran = await loopWith(fake.agent, p.dir, specFile())
-    expect(ran.code).toBe(2)
-    expect(ran.stderr).toContain(BRANCH)
-    expect(p.git('rev-parse', BRANCH)).toBe(was)
-    expect(fake.seen).toEqual([])
   })
 })

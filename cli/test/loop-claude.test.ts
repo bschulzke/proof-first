@@ -10,7 +10,7 @@ import { claudeCode } from '../src/loop.js'
 import type { Session } from '../src/types.js'
 import { fakeClaude } from './helpers/claude.js'
 import { CRITERIA } from './helpers/fixture.js'
-import { filesAt, loopProject, skill, specFile, tempDir } from './helpers/loop.js'
+import { filesIn, loopProject, skill, specFile, tempDir } from './helpers/loop.js'
 
 async function cli(cwd: string, ...argv: string[]) {
   const out: string[] = []
@@ -127,11 +127,12 @@ describe('permission modes', () => {
   it('[PERM-1] refuses an unknown mode, naming it, before anything runs', async () => {
     const fake = fakeClaude()
     const p = loopProject()
+    const before = filesIn(p.dir)
     const ran = await cli(p.dir, 'loop', '--spec', specFile(), '--permission-mode', 'yolo')
     expect(ran.code).toBe(2)
     expect(ran.stderr).toContain('yolo')
     expect(fake.calls()).toEqual([])
-    expect(p.git('branch', '--list', 'proof-first/*')).toBe('')
+    expect(filesIn(p.dir)).toEqual(before)
   })
 
   it('[PERM-1] is listed in the help', async () => {
@@ -147,7 +148,7 @@ describe('proof-first loop', () => {
     const ran = await cli(p.dir, 'loop', '--spec', specFile())
     expect(ran.code).toBe(0)
     expect(fake.calls().map((c) => c.role)).toEqual(['test-writer', 'cheater'])
-    expect(filesAt(p, 'proof-first/add')['proof/criteria/add.md']).toBe(CRITERIA)
+    expect(filesIn(p.dir)['proof/criteria/add.md']).toBe(CRITERIA)
     expect(ran.stdout).toMatch(/^Proof-Approved: [0-9a-f]{64}$/m)
   })
 
@@ -167,11 +168,12 @@ describe('proof-first loop', () => {
     const fake = fakeClaude()
     const p = loopProject()
     const spec = specFile()
+    const before = filesIn(p.dir)
     const ran = await cli(p.dir, 'loop', ...args.map((a) => (a === 'SPEC' ? spec : a)))
     expect(ran.code).toBe(2)
     expect(ran.stderr).toContain(named)
     expect(fake.calls()).toEqual([])
-    expect(p.git('branch', '--list', 'proof-first/*')).toBe('')
+    expect(filesIn(p.dir)).toEqual(before)
   })
 
   it('[LOOP-1] is refused without --spec, naming it', async () => {

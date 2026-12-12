@@ -11,7 +11,7 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach } from 'vitest'
 import { runLoop } from '../../src/loop.js'
-import type { AgentAdapter, Role, Session } from '../../src/types.js'
+import type { AgentAdapter, Role, Session, Terminal } from '../../src/types.js'
 import { CONFIG, CRITERIA, RUNNER, STUB, createFixture, type Fixture, runner, settings } from './fixture.js'
 
 export const SKILLS = join(dirname(fileURLToPath(import.meta.url)), '../../skills')
@@ -157,11 +157,11 @@ export interface Looped {
   output: string
 }
 
-/** Runs the loop with an adapter, in a folder. */
-export async function loopWith(agent: AgentAdapter, cwd: string, spec: string): Promise<Looped> {
+/** Runs the loop with an adapter, in a folder, with a terminal when one is given. */
+export async function loopWith(agent: AgentAdapter, cwd: string, spec: string, terminal?: Terminal): Promise<Looped> {
   const out: string[] = []
   const err: string[] = []
-  const code = await runLoop({ cwd, spec, agent, stdout: (t) => out.push(t), stderr: (t) => err.push(t) })
+  const code = await runLoop({ cwd, spec, agent, stdout: (t) => out.push(t), stderr: (t) => err.push(t), ...(terminal ? { terminal } : {}) })
   return { code, stdout: out.join(''), stderr: err.join(''), output: out.join('') + err.join('') }
 }
 
@@ -172,6 +172,26 @@ export function filesAt(fixture: Fixture, ref: string): Record<string, string> {
     files[path] = execFileSync('git', ['show', `${ref}:${path}`], { cwd: fixture.dir, encoding: 'utf8' })
   }
   return files
+}
+
+/** A terminal that gives these answers in turn, then reports that input ended. */
+export function fakeTerminal(...answers: (string | null)[]): { terminal: Terminal; asked: string[] } {
+  const asked: string[] = []
+  const left = [...answers]
+  return {
+    asked,
+    terminal: {
+      async ask(question) {
+        asked.push(question)
+        return left.length > 0 ? left.shift()! : null
+      },
+    },
+  }
+}
+
+/** Commits the whole working tree, as the developer would after the loop, and returns the commit. */
+export function commitWorkingTree(fixture: Fixture): string {
+  return fixture.commit('Commit what the loop wrote')
 }
 
 /** The commits on a branch after the start commit, oldest first. */
