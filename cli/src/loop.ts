@@ -8,6 +8,7 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { claudeCode, type QueryFn } from './claude.js'
 import { hashWithRules, protectedHash, readCriteria, testCommit } from './check.js'
 import type { Io } from './cli.js'
 import { CONFIG_FILE, ConfigError, matches, parseConfig } from './config.js'
@@ -128,7 +129,7 @@ export async function runLoop(options: LoopOptions): Promise<number> {
 }
 
 /** "proof-first [loop] <argv>": reads the options and runs the loop with Claude Code. */
-export async function loop(argv: string[], io: Io): Promise<number> {
+export async function loop(argv: string[], io: Io, query?: QueryFn): Promise<number> {
   const options = new Map<string, string>()
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
@@ -150,73 +151,7 @@ export async function loop(argv: string[], io: Io): Promise<number> {
     return 2
   }
   const spec = options.get('spec')
-  return runLoop({ ...io, ...(spec === undefined ? {} : { spec }), agent: claudeCode, permissionMode: mode as PermissionMode })
-}
-
-/** Runs each session with Claude Code's "claude" command. */
-export const claudeCode: AgentAdapter = {
-  run(session) {
-    const prompt = `${session.skill.trimEnd()}\n\n# Your task\n\n${session.task}\n\nWrite your report to ${session.report}\n`
-    const args = ['-p', '--output-format', 'json', '--add-dir', dirname(session.report)]
-    args.push('--permission-mode', session.permissionMode, '--allowedTools', `Bash(${session.testCommand}:*)`)
-    return new Promise<SessionEnd>((done, failed) => {
-      const child = spawn('claude', args, {
-        cwd: session.dir,
-        env: cleanEnv({
-          PROOF_FIRST_ROLE: session.role,
-          PROOF_FIRST_REPORT: session.report,
-          // Somewhere for the project's test command to write its results, outside the session's folder.
-          PROOF_FIRST_JUNIT: `${session.report}.junit.xml`,
-        }),
-        stdio: ['pipe', 'pipe', 'pipe'],
-      })
-      const out: Buffer[] = []
-      child.stdout.on('data', (b: Buffer) => out.push(b))
-      let errors = ''
-      child.stderr.on('data', (b: Buffer) => {
-        errors = (errors + b.toString('utf8')).slice(-2000)
-      })
-      child.on('error', (error) => failed(new Error(`The ${session.role} session couldn't start claude: ${error.message}`)))
-      child.on('close', (code, signal) => {
-        if (code === 0) {
-          const result = lastResult(Buffer.concat(out).toString('utf8'))
-          if (result?.is_error) return failed(new Error(`The ${session.role} session's claude ended in an error: ${result.result ?? 'no message'}`))
-          return done({ message: result?.result ?? '', refused: (result?.permission_denials ?? []).map(refusal) })
-        }
-        const end = errors.trim().split('\n').slice(-5).join('\n')
-        failed(new Error(`The ${session.role} session's claude exited with ${code === null ? `signal ${signal}` : `code ${code}`}${end ? `:\n${end}` : ''}`))
-      })
-      child.stdin.on('error', () => {})
-      child.stdin.end(prompt)
-    })
-  },
-}
-
-/** Runs sessions through the adapter, each with a report folder of its own (CHEATER-1). */
-interface ClaudeResult {
-  is_error?: boolean
-  result?: string
-  permission_denials?: { tool_name?: string; tool_input?: Record<string, unknown> }[]
-}
-
-/** The result line of claude's --output-format json output, if it printed one. */
-function lastResult(output: string): ClaudeResult | null {
-  for (const line of output.trim().split(/\r?\n/).reverse()) {
-    try {
-      const parsed: unknown = JSON.parse(line)
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as ClaudeResult
-    } catch {
-      // not the result line
-    }
-  }
-  return null
-}
-
-/** One refused tool use, as a line: the tool and what it was given. */
-function refusal(denial: NonNullable<ClaudeResult['permission_denials']>[number]): string {
-  const input = denial.tool_input ?? {}
-  const what = ['command', 'file_path', 'path', 'pattern'].map((k) => input[k]).find((v) => typeof v === 'string') ?? JSON.stringify(input)
-  return `${denial.tool_name ?? 'a tool'} ${String(what).slice(0, 200)}`
+  return runLoop({ ...io, ...(spec === undefined ? {} : { spec }), agent: claudeCode(io, query), permissionMode: mode as PermissionMode })
 }
 
 /** Why a session's work stopped the loop, as far as it left word (TW-2, CHEATER-2). */

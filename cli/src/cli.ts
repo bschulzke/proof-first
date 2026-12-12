@@ -1,6 +1,7 @@
 import { CheckError, hashWithRules, runCheck } from './check.js'
 import { Repo } from './git.js'
 import { init } from './init.js'
+import type { QueryFn } from './claude.js'
 import { approve, loop } from './loop.js'
 import type { CheckReport } from './types.js'
 
@@ -27,17 +28,17 @@ Exit codes: 0 no findings, 1 findings, 2 the command couldn't run.
 `
 
 /** Runs "proof-first <command> ...". Resolves to the exit code. */
-export async function main(argv: string[], io: Io): Promise<number> {
+export async function main(argv: string[], io: Io, deps: { query?: QueryFn } = {}): Promise<number> {
   const [command, ...rest] = argv
   if (command === '--help' || command === '-h' || command === 'help') {
     io.stdout(USAGE)
     return 0
   }
   // With no command, or only options, proof-first runs the loop.
-  if (command === undefined || command.startsWith('-')) return loop(argv, io)
+  if (command === undefined || command.startsWith('-')) return loop(argv, io, deps.query)
   // init and loop read their own options.
   if (command === 'init') return init(rest, io)
-  if (command === 'loop') return loop(rest, io)
+  if (command === 'loop') return loop(rest, io, deps.query)
   if (command === 'approve') return approve(rest, io)
   let options: Map<string, string>
   try {
