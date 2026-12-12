@@ -21,6 +21,7 @@ import {
   nothingFound,
   skill,
   specFile,
+  tempDir,
   usualAgent,
   writeIn,
 } from './helpers/loop.js'
@@ -48,6 +49,15 @@ describe('the branch', () => {
     const ran = await loopWith(usualAgent().agent, p.dir, 'specs/add-negatives.md')
     expect(ran.code).toBe(0)
     expect(p.git('branch', '--list', 'proof-first/add-negatives')).toContain('proof-first/add-negatives')
+  })
+
+  it.each([
+    ['notes/login.txt', 'proof-first/login'],
+    ['notes/signup', 'proof-first/signup'],
+  ])('[LOOP-1] strips any extension: %s gives %s', async (spec, branch) => {
+    const p = loopProject({ files: { [spec]: SPEC } })
+    expect((await loopWith(usualAgent().agent, p.dir, spec)).code).toBe(0)
+    expect(p.git('branch', '--list', branch)).toContain(branch)
   })
 
   it('[LOOP-1] works when run from a subfolder, with the spec relative to it', async () => {
@@ -113,6 +123,22 @@ describe('the role instructions', () => {
     for (const seen of fake.seen) expect(seen.session.skill).toBe(skill(seen.session.role))
   })
 
+  it('[ROLE-1] come from the proof-first package wherever the loop is run from', async () => {
+    const p = loopProject({ files: { 'skills/test-writer.md': '# Not the shipped skill\n', 'skills/cheater.md': '# Not the shipped skill\n' } })
+    const elsewhere = tempDir('proof-first-cwd-')
+    writeIn(elsewhere, { 'skills/test-writer.md': '# Decoy\n', 'skills/cheater.md': '# Decoy\n' })
+    const fake = usualAgent()
+    const was = process.cwd()
+    process.chdir(elsewhere)
+    try {
+      expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
+    } finally {
+      process.chdir(was)
+    }
+    expect(fake.seen.length).toBe(3)
+    for (const seen of fake.seen) expect(seen.session.skill).toBe(skill(seen.session.role))
+  })
+
   it('[ROLE-1] are never written into the project or the branch', async () => {
     const p = loopProject()
     const before = filesAt(p, 'HEAD')
@@ -146,6 +172,44 @@ describe('the session folders', () => {
     const fake = fakeAgent({ 'test-writer': [firstTestWriter] })
     expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(2)
     for (const seen of fake.seen) expect(existsSync(seen.session.dir), seen.session.dir).toBe(false)
+  })
+
+  it.each(['test-writer', 'cheater'] as const)('[ROLE-2] are gone when the %s session fails', async (role) => {
+    const p = loopProject()
+    const dirs: string[] = []
+    const ran = await loopWith(
+      {
+        async run(session) {
+          dirs.push(session.dir)
+          if (session.role === role) throw new Error(`The ${role} session failed`)
+          if (session.role === 'test-writer') firstTestWriter(session.dir, session)
+        },
+      },
+      p.dir,
+      specFile(),
+    )
+    expect(ran.code).toBe(2)
+    expect(ran.stderr).toContain(role)
+    expect(dirs.length).toBeGreaterThan(0)
+    for (const dir of dirs) expect(existsSync(dir), dir).toBe(false)
+  })
+
+  it("[ROLE-2] the loop never signs its commits, even when the developer's global git settings sign", async () => {
+    const p = loopProject()
+    const global = join(tempDir('proof-first-global-'), 'gitconfig')
+    writeFileSync(global, `[commit]\n\tgpgsign = true\n[gpg]\n\tformat = ssh\n[user]\n\tsigningkey = ${key('approver').file}\n`)
+    const saved = process.env.GIT_CONFIG_GLOBAL
+    process.env.GIT_CONFIG_GLOBAL = global
+    const start = p.git('rev-parse', 'HEAD')
+    try {
+      expect((await loopWith(usualAgent().agent, p.dir, specFile())).code).toBe(0)
+    } finally {
+      if (saved === undefined) delete process.env.GIT_CONFIG_GLOBAL
+      else process.env.GIT_CONFIG_GLOBAL = saved
+    }
+    const commits = commitsAfter(p, start, BRANCH)
+    expect(commits.length).toBe(2)
+    for (const sha of commits) expect(p.git('cat-file', 'commit', sha)).not.toMatch(/^gpgsig /m)
   })
 
   it('[ROLE-2] the loop never signs its commits, even when git is set to sign', async () => {
@@ -227,6 +291,23 @@ describe('the test-writer', () => {
     expect(files['proof/criteria/add.md']).toBe(CRITERIA)
     expect(files['test/run.mjs']).toBe(RUNNER)
     expect(files['src/add.js']).toBe(STUB)
+  })
+
+  it('[TW-2] a session that commits all its work itself is not taken for one that did nothing', async () => {
+    const p = loopProject()
+    const fake = fakeAgent({
+      'test-writer': [
+        (dir, session) => {
+          firstTestWriter(dir, session)
+          execFileSync('git', ['add', '-A'], { cwd: dir })
+          execFileSync('git', ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'All of it'], { cwd: dir })
+        },
+      ],
+      cheater: [nothingFound],
+    })
+    expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
+    expect(fake.roles()).toEqual(['test-writer', 'cheater'])
+    expect(filesAt(p, BRANCH)['proof/criteria/add.md']).toBe(CRITERIA)
   })
 
   it('[TW-2] a first session that changes nothing stops the loop, naming the test-writer', async () => {
@@ -318,6 +399,18 @@ describe('the cheater', () => {
     expect(second.role).toBe('test-writer')
     expect(second.task).toContain(GAP_1)
     expect(second.task).toContain(GAP_2)
+  })
+
+  it('[CHEATER-2] a gap line counts whatever follows the "- "', async () => {
+    const p = loopProject()
+    const plain = '- ADD-1 returns 5 whenever the first number is 2.'
+    const fake = fakeAgent({
+      'test-writer': [firstTestWriter, fixingTestWriter],
+      cheater: [(_dir, session) => writeFileSync(session.report, `One cheat got through.\n${plain}\n`)],
+    })
+    expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
+    expect(fake.roles()).toEqual(['test-writer', 'cheater', 'test-writer'])
+    expect(fake.seen[2]!.session.task).toContain(plain)
   })
 
   it('[CHEATER-2] a report with no gap lines means nothing got through', async () => {
@@ -455,6 +548,37 @@ describe('the approval stop', () => {
     })
     const ran = await loopWith(fake.agent, p.dir, specFile())
     for (const path of ['src/add.js', 'src/types.d.ts', CONFIG]) expect(ran.stdout).toContain(path)
+  })
+
+  it('[STOP-1] names files the second test-writer session changed outside the criteria and tests', async () => {
+    const p = loopProject()
+    const fake = fakeAgent({
+      'test-writer': [
+        firstTestWriter,
+        (dir, session) => {
+          fixingTestWriter(dir, session)
+          writeIn(dir, { 'src/limits.js': "export function limits() {\n  throw new Error('proof-first: not implemented')\n}\n" })
+        },
+      ],
+      cheater: [gapsFound],
+    })
+    const ran = await loopWith(fake.agent, p.dir, specFile())
+    expect(ran.stdout).toContain('src/limits.js')
+    expect(ran.stdout).toContain('src/add.js')
+  })
+
+  it('[STOP-1] runs the tests with a results path outside the copy and no file there yet, as check does', async () => {
+    const guard = [
+      "const p = require('path'), fs = require('fs'), f = process.env.PROOF_FIRST_JUNIT;",
+      "const rel = p.relative(fs.realpathSync(process.cwd()), p.resolve(f));",
+      "if (!f || fs.existsSync(f) || !(rel.startsWith('..') || p.isAbsolute(rel))) process.exit(0);",
+      "require('child_process').execSync('node test/run.mjs', { stdio: 'inherit' });",
+    ].join(' ')
+    const p = loopProject({ settings: settings({ tests: { command: `node -e "${guard.replace(/"/g, '\\"')}"` } }) })
+    const ran = await loopWith(fakeAgent({ 'test-writer': [firstTestWriter], cheater: [nothingFound] }).agent, p.dir, specFile())
+    expect(ran.stdout).not.toContain('JUNIT-2')
+    expect(ran.code).toBe(0)
+    expect(ran.stdout).toMatch(/^Tests: 2 → 2$/m)
   })
 
   it('[STOP-1] names the branch and gives the approval hash under the start commit settings', async () => {

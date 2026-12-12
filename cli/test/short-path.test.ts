@@ -102,6 +102,27 @@ describe('a change that touches only exempt paths', () => {
     const report = await runCheck({ repo: p.fixture.dir, base: p.start, head })
     expect(rules(report.findings)).toEqual(['APPROVE-1'])
   })
+  it('[SHORT-2] with an approval whose hash is wrong, is an APPROVE-2 finding', async () => {
+    const p = project({ protectedPaths: ['.github/'] })
+    p.fixture.write({ '.github/workflows/proof-first.yml': 'name: proof-first\n' })
+    p.fixture.commit('Change the workflow')
+    const head = p.fixture.approve({ hash: 'f'.repeat(64) })
+    const report = await runCheck({ repo: p.fixture.dir, base: p.start, head })
+    expect(rules(report.findings)).toEqual(['APPROVE-2'])
+    expect(p.testsRan()).toBe(false)
+  })
+
+  it('[SHORT-2] a protected file changed after the approval is an APPROVE-3 finding', async () => {
+    const p = project({ protectedPaths: ['.github/'] })
+    p.fixture.write({ '.github/workflows/proof-first.yml': 'name: proof-first\n' })
+    p.fixture.commit('Change the workflow')
+    p.fixture.approve({ isProtected: protectedWithGithub })
+    p.fixture.write({ '.github/workflows/proof-first.yml': 'name: proof-first\n# loosened\n' })
+    const head = p.fixture.commit('Loosen the workflow')
+    const report = await runCheck({ repo: p.fixture.dir, base: p.start, head })
+    expect(rules(report.findings)).toEqual(['APPROVE-3'])
+    expect(p.testsRan()).toBe(false)
+  })
 })
 
 describe('a change that touches app code too', () => {
@@ -123,6 +144,17 @@ describe('a change that touches app code too', () => {
     p.fixture.commit('Break add')
     p.fixture.write({ 'src/add.js': p.fixture.git('show', `${p.start}:src/add.js`) + '\n', 'README.md': '# Adding numbers\n' })
     const head = p.fixture.commit('Undo it, and tidy the readme')
+    const report = await runCheck({ repo: p.fixture.dir, base: p.start, head })
+    expect(skipped(report)).not.toContain('green')
+    expect(p.testsRan()).toBe(true)
+  })
+
+  it('[SHORT-2] a protected file that is not exempt means the full check', async () => {
+    const p = project({ protectedPaths: ['src/types.d.ts'] })
+    await expectShortPathWorks(p)
+    p.fixture.write({ 'src/types.d.ts': 'export type Add = (a: number, b: number) => number\n' })
+    p.fixture.commit('Add the contract')
+    const head = p.fixture.approve({ isProtected: (path) => defaultProtected(path) || path === 'src/types.d.ts' })
     const report = await runCheck({ repo: p.fixture.dir, base: p.start, head })
     expect(skipped(report)).not.toContain('green')
     expect(p.testsRan()).toBe(true)
