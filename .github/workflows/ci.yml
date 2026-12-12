@@ -23,9 +23,32 @@ jobs:
         with:
           node-version: 20
       - name: Unit and end-to-end tests
-        run: node --test
+        # Name the files: newer Node versions would also pick up cli/'s TypeScript tests.
+        run: node --test $(find actions scripts -name '*.test.*' | sort)
       - name: Every proof.config.json in this repo is valid
         run: node -e "for (const f of ['proof.config.json', 'template/proof.config.json']) require('./actions/lib/config.cjs').loadFile(f)"
+
+  cli:
+    name: CLI tests
+    # The proof-first CLI in cli/. Its tests fail until the checks are built.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+      - name: Install
+        run: npm ci --ignore-scripts
+      - name: Type check and tests
+        run: npm test
 
   workflow-security:
     name: CI configuration security
