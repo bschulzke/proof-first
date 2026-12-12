@@ -7,8 +7,6 @@ describe('settings', () => {
   it('[CFG-1] fills in every default', () => {
     expect(parseConfig(minimal)).toEqual({
       criteria: 'proof/criteria/',
-      cheats: 'proof/cheats/',
-      cheatsPerCriterion: 3,
       tests: { paths: ['test/'], command: 'npm test' },
       red: { failureTypes: ['AssertionError'], stubMarker: 'proof-first: not implemented' },
       protectedPaths: [],
@@ -21,8 +19,6 @@ describe('settings', () => {
     const config = parseConfig(
       JSON.stringify({
         criteria: 'spec/criteria/',
-        cheats: 'spec/cheats/',
-        cheatsPerCriterion: 5,
         tests: { paths: ['tests/'], command: 'pytest' },
         red: { failureTypes: ['AssertionError', 'ExpectationFailed'], stubMarker: 'TODO' },
         protectedPaths: ['src/types.ts'],
@@ -31,8 +27,6 @@ describe('settings', () => {
       }),
     )
     expect(config.criteria).toBe('spec/criteria/')
-    expect(config.cheats).toBe('spec/cheats/')
-    expect(config.cheatsPerCriterion).toBe(5)
     expect(config.tests).toEqual({ paths: ['tests/'], command: 'pytest' })
     expect(config.red).toEqual({ failureTypes: ['AssertionError', 'ExpectationFailed'], stubMarker: 'TODO' })
     expect(config.protectedPaths).toEqual(['src/types.ts'])
@@ -46,9 +40,9 @@ describe('settings', () => {
   })
 
   it('[CFG-2] refuses an unknown setting by name', () => {
-    const text = JSON.stringify({ tests: { command: 'npm test' }, cheatsPerCriteria: 3 })
+    const text = JSON.stringify({ tests: { command: 'npm test' }, approver: [] })
     expect(() => parseConfig(text)).toThrow(ConfigError)
-    expect(() => parseConfig(text)).toThrow(/cheatsPerCriteria/)
+    expect(() => parseConfig(text)).toThrow(/approver/)
   })
 
   it('[CFG-2] refuses an unknown setting inside a section by name', () => {
@@ -58,16 +52,15 @@ describe('settings', () => {
   })
 
   it('[CFG-2] refuses a wrongly typed setting by name', () => {
-    const text = JSON.stringify({ tests: { command: 'npm test' }, cheatsPerCriterion: '3' })
+    const text = JSON.stringify({ tests: { command: 'npm test' }, approvers: 'ssh-ed25519 AAAA' })
     expect(() => parseConfig(text)).toThrow(ConfigError)
-    expect(() => parseConfig(text)).toThrow(/cheatsPerCriterion/)
+    expect(() => parseConfig(text)).toThrow(/approvers/)
   })
 
   it.each([
     ['approvers', { approvers: 'ssh-ed25519 AAAA dev' }],
     ['protectedPaths', { protectedPaths: [1] }],
     ['threshold', { mutation: { command: 'x', report: 'r.json', threshold: '80' } }],
-    ['cheatsPerCriterion', { cheatsPerCriterion: 0 }],
   ])('[CFG-2] refuses a bad %s', (name, extra) => {
     const text = JSON.stringify({ tests: { command: 'npm test' }, ...extra })
     expect(() => parseConfig(text)).toThrow(ConfigError)
@@ -95,7 +88,6 @@ describe('protected files', () => {
     'test/add.test.ts',
     'test/deep/nested/case.test.ts',
     'proof/criteria/add.md',
-    'proof/cheats/ADD-1/a.patch',
     'src/types.ts',
     CONFIG_FILE,
   ])('[CFG-4] %s is protected', (path) => {
@@ -118,10 +110,9 @@ describe('protected files', () => {
     expect(isProtected(globs(), 'contracts/math/add.ts')).toBe(false)
   })
 
-  it('[CFG-4] protects the criteria and cheats folders wherever they are set', () => {
-    const moved = parseConfigSafe({ tests: { command: 'npm test' }, criteria: 'spec/', cheats: 'attacks/' })
+  it('[CFG-4] protects the criteria folder wherever it is set', () => {
+    const moved = parseConfigSafe({ tests: { command: 'npm test' }, criteria: 'spec/' })
     expect(isProtected(moved(), 'spec/add.md')).toBe(true)
-    expect(isProtected(moved(), 'attacks/ADD-1/a.patch')).toBe(true)
     expect(isProtected(moved(), 'proof/criteria/add.md')).toBe(false)
   })
 })
@@ -152,8 +143,6 @@ describe('settings, every section', () => {
     ['stubMarker', { red: { stubMarker: 5 } }],
     ['approvers', { approvers: [1] }],
     ['criteria', { criteria: 3 }],
-    ['cheatsPerCriterion', { cheatsPerCriterion: -1 }],
-    ['cheatsPerCriterion', { cheatsPerCriterion: 2.5 }],
     ['threshold', { mutation: { command: 'x', report: 'r.json', threshold: 101 } }],
     ['threshold', { mutation: { command: 'x', report: 'r.json', threshold: -1 } }],
     ['threshold', { mutation: { command: 'x', report: 'r.json' } }],
@@ -165,7 +154,6 @@ describe('settings, every section', () => {
   })
 
   it('[CFG-2] accepts edge values that are allowed', () => {
-    expect(parse({ cheatsPerCriterion: 1 })().cheatsPerCriterion).toBe(1)
     expect(parse({ mutation: { command: 'x', report: 'r.json', threshold: 0 } })().mutation?.threshold).toBe(0)
     expect(parse({ mutation: { command: 'x', report: 'r.json', threshold: 100 } })().mutation?.threshold).toBe(100)
     expect(parse({ mutation: null })().mutation).toBeNull()

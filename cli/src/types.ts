@@ -4,10 +4,6 @@
 export interface ProofConfig {
   /** Folder of criteria files (Markdown). Ends with "/". */
   criteria: string
-  /** Folder of cheat patches, one subfolder per criterion ID. Ends with "/". */
-  cheats: string
-  /** How many cheats each criterion needs. */
-  cheatsPerCriterion: number
   tests: {
     /** Test files and folders. A path ending in "/" covers everything under it. */
     paths: string[]
@@ -64,19 +60,7 @@ export interface Finding {
   message: string
 }
 
-export interface Cheat {
-  /** The folder name directly under the cheats folder. */
-  criterion: string
-  /** Path of the patch from the repository root. */
-  path: string
-}
-
-/** What happened when a cheat was tried. */
-export type CheatRun =
-  | { applied: false }
-  | { applied: true; protectedTouched: string[]; results: TestResult[] }
-
-export type CheckName = 'approval' | 'red' | 'cheats' | 'green' | 'mutation'
+export type CheckName = 'approval' | 'red' | 'green' | 'mutation'
 
 export interface CheckReport {
   findings: Finding[]
