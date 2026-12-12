@@ -105,7 +105,11 @@ ends, however it ends.
 
 The first session is the test-writer's. Its task holds the spec exactly as
 written, the criteria folder and the test paths from the settings at the
-start, and the stub marker.
+start, and the stub marker. It also says that the criteria and tests
+already in the working tree are what was asked for before, that the spec
+may add to them or change them, that a changed criterion keeps its ID, and
+that a criterion is removed only when the spec drops it. The test-writer's
+skill says the same.
 
 ## TW-2: The test-writer's work stays in the working tree
 
@@ -151,6 +155,8 @@ prints:
 
 - each criterion added or changed since the start, as `ID: title`, and no
   criterion left as it was at the start;
+- under `Criteria removed:`, each criterion there at the start that is gone
+  at the end, as `ID: title`; with none removed, no such heading;
 - `Criteria: <before> → <after>` and `Tests: <before> → <after>`, counted
   after the first test-writer session and at the end;
 - each gap the cheater reported, and the last test-writer report, if there
