@@ -68,6 +68,60 @@ describe('criteria files', () => {
   })
 })
 
+describe('criteria files, edge cases', () => {
+  it('[CRIT-1] keeps colons after the first in the title', () => {
+    const [criterion] = parseCriteria([{ path: 'a.md', content: '## ADD-1: Ratio: 2 to 1\n\nText.\n' }])
+    expect(criterion?.title).toBe('Ratio: 2 to 1')
+  })
+
+  it('[CRIT-1] keeps a level-one heading inside the description', () => {
+    const [criterion] = parseCriteria([{ path: 'a.md', content: '## ADD-1: Adding\n\nFirst.\n\n# Aside\n\nSecond.\n' }])
+    expect(criterion?.description).toBe('First.\n\n# Aside\n\nSecond.')
+  })
+
+  it.each(['## Add-1: Adding', '## ADD-1:', '## ADD-1: ', '## ADD-1:Adding', '## aDD-1: Adding'])(
+    '[CRIT-2] refuses the heading "%s"',
+    (heading) => {
+      const files = [{ path: 'proof/criteria/add.md', content: `${heading}\n\nText.\n` }]
+      expect(() => parseCriteria(files)).toThrow(CriteriaError)
+      expect(() => parseCriteria(files)).toThrow(/proof\/criteria\/add\.md/)
+    },
+  )
+
+  it('[CRIT-2] checks every heading, not only the first', () => {
+    const files = [{ path: 'b.md', content: '## ADD-1: Adding\n\nText.\n\n## add two: Again\n\nMore.\n' }]
+    expect(() => parseCriteria(files)).toThrow(CriteriaError)
+    expect(() => parseCriteria(files)).toThrow(/add two/)
+  })
+
+  it('[CRIT-2] checks headings in every file', () => {
+    const files = [
+      { path: 'a.md', content: '## ADD-1: Adding\n' },
+      { path: 'b.md', content: '## SUB-1: Taking away\n\n## sub 2: Again\n' },
+    ]
+    expect(() => parseCriteria(files)).toThrow(/b\.md/)
+  })
+
+  it('[CRIT-3] refuses a duplicate between any two files', () => {
+    const files = [
+      { path: 'a.md', content: '## ADD-1: Adding\n' },
+      { path: 'b.md', content: '## SUB-1: Taking away\n' },
+      { path: 'c.md', content: '## SUB-1: Taking away, again\n' },
+    ]
+    expect(() => parseCriteria(files)).toThrow(CriteriaError)
+    expect(() => parseCriteria(files)).toThrow(/b\.md/)
+    expect(() => parseCriteria(files)).toThrow(/c\.md/)
+  })
+
+  it('[CRIT-3] refuses a duplicate even with the same title', () => {
+    const files = [
+      { path: 'a.md', content: '## ADD-1: Adding\n' },
+      { path: 'b.md', content: '## ADD-1: Adding\n' },
+    ]
+    expect(() => parseCriteria(files)).toThrow(CriteriaError)
+  })
+})
+
 function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

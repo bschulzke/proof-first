@@ -57,4 +57,34 @@ describe('traceability', () => {
     )
     expect(findings.map((f) => f.rule).sort()).toEqual(['TRACE-1', 'TRACE-1', 'TRACE-2', 'TRACE-3'])
   })
+
+  it('[TRACE-1] matches tags to IDs exactly', () => {
+    const findings = checkTrace([criterion('ADD-1'), criterion('ADD-10')], [test('[ADD-10] tenth')])
+    expect(findings.map((f) => f.rule)).toEqual(['TRACE-1'])
+    expect(findings[0]?.message).toContain('ADD-1')
+    expect(findings[0]?.message).not.toContain('ADD-10')
+  })
+
+  it('[TRACE-1] does not count a longer tag for a shorter ID', () => {
+    const findings = checkTrace([criterion('ADD-1')], [test('[ADD-10] tenth')])
+    expect(findings.map((f) => f.rule).sort()).toEqual(['TRACE-1', 'TRACE-3'])
+  })
+
+  it('[TRACE-2] reports every test that names no criterion', () => {
+    const findings = checkTrace([criterion('ADD-1')], [test('[ADD-1] adds'), test('adds quickly'), test('adds slowly')])
+    expect(findings.map((f) => f.rule)).toEqual(['TRACE-2', 'TRACE-2'])
+    expect(findings.map((f) => f.message).join(' ')).toContain('adds quickly')
+    expect(findings.map((f) => f.message).join(' ')).toContain('adds slowly')
+  })
+
+  it('[TRACE-3] reports an unknown tag beside a known one', () => {
+    const findings = checkTrace([criterion('ADD-1')], [test('[ADD-1][ADD-9] adds')])
+    expect(findings.map((f) => f.rule)).toEqual(['TRACE-3'])
+    expect(findings[0]?.message).toContain('ADD-9')
+  })
+
+  it('[TRACE-3] reports an unknown tag that comes first', () => {
+    const findings = checkTrace([criterion('ADD-1')], [test('[ADD-9][ADD-1] adds')])
+    expect(findings.map((f) => f.rule)).toEqual(['TRACE-3'])
+  })
 })

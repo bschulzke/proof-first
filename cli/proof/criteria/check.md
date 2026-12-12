@@ -20,18 +20,23 @@ Words used below:
 cheats `proof/cheats/`, test paths `["test/"]`, three cheats per criterion,
 allowed failure types `["AssertionError"]`, stub marker
 `proof-first: not implemented`, no protected paths, no approvers and no
-mutation testing.
+mutation testing. A setting that is given is kept as given, even an empty
+list: `"red": {"failureTypes": []}` means only the stub marker counts.
 
 ## CFG-2: Unknown or wrongly typed settings are refused by name
 
 `{"tests": {"command": "npm test"}, "cheatsPerCriteria": 3}` is refused
 with an error that names `cheatsPerCriteria`. So is
 `{"tests": {"command": "npm test"}, "cheatsPerCriterion": "3"}`, naming
-`cheatsPerCriterion`.
+`cheatsPerCriterion`. This holds in every section, `red` and `mutation`
+included. Lists must be lists of text, `cheatsPerCriterion` must be a whole
+number of at least 1, and `threshold` a number from 0 to 100. A `mutation`
+section needs all of `command`, `report` and `threshold`.
 
 ## CFG-3: The test command is required
 
-`{}` is refused with an error that names `tests.command`.
+`{}` is refused with an error that names `tests.command`. So are
+`{"tests": {}}` and a command that is empty or only spaces.
 
 ## CFG-4: Protected files are recognized by path
 
@@ -39,57 +44,75 @@ With default settings and `protectedPaths: ["src/types.ts"]`,
 `test/add.test.ts`, `proof/criteria/add.md`, `proof/cheats/ADD-1/a.patch`,
 `src/types.ts` and `proof-first.config.json` are protected, and
 `src/add.ts` is not. A path ending in `/` covers everything under it, `*`
-matches within one folder and `**` matches across folders.
+matches within one folder and `**` matches across any number of folders, including none. Names that start
+with a dot are matched like any other, so `test/.setup.mjs` is protected.
 
 ## CRIT-1: Each `##` heading in a criteria file is one criterion
 
 `## ADD-1: Adding two numbers` followed by `2 plus 3 is 5.` is the
 criterion `ADD-1`, titled `Adding two numbers`, with the description
-`2 plus 3 is 5.`, from that file. Other heading levels are ordinary text.
+`2 plus 3 is 5.`, from that file. The title is everything after the first
+`: `, so `## ADD-1: Ratio: 2 to 1` has the title `Ratio: 2 to 1`. The
+description runs to the next `##` heading. Other heading levels, `#` and
+`###` alike, are ordinary text in it.
 
 ## CRIT-2: A badly formed criterion heading is refused
 
 `## add one: Adding` is refused, naming the file and the heading. An ID is
 capital letters or digits, starting with a letter, then a dash and a
-number, like `ADD-1` or `V2-10`.
+number, like `ADD-1` or `V2-10`; `Add-1` is refused. A heading is the ID, a
+colon, a space and a title that isn't empty, so `## ADD-1:` and
+`## ADD-1:Adding` are refused too. Every `##` heading in every file is
+checked, not only the first.
 
 ## CRIT-3: The same ID twice is refused
 
-`ADD-1` in both `a.md` and `b.md` is refused, naming both files.
+`ADD-1` in both `a.md` and `b.md` is refused, naming both files. This
+holds for any two files, and even when both have the same title.
 
 ## JUNIT-1: Test results are read from JUnit XML
 
 A `<testcase name="[ADD-1] adds">` with no child passed. With a `<failure
 type="AssertionError" message="expected 5">` child it failed, with that type
 and message. With an `<error>` child it errored. With a `<skipped/>` child
-it was skipped. Test cases nested in several `<testsuite>` levels are all
-read.
+it was skipped. Other children, such as `<system-out>`, don't change that,
+wherever they sit. Test cases nested in several `<testsuite>` levels are all
+read. Attributes may use single or double quotes, and escapes are decoded
+once, so `&amp;lt;` reads as `&lt;`.
 
 ## JUNIT-2: Unreadable test results are never read as zero tests
 
-Text that isn't JUnit XML is refused. During a check, a test run that
-writes no results, or results that can't be read, is a finding naming that
-run.
+Text that isn't JUnit XML is refused, and so is XML that is cut off, such
+as a lone `<testsuites>`. During a check, a test run that writes no
+results, or results that can't be read, is a finding naming that run.
 
 ## RUN-1: The test command reports through a results file
 
-The test command runs from the root of the copy being checked, with
-`PROOF_FIRST_JUNIT` set to the path where it must write JUnit XML. Its exit
-code doesn't matter. Only the results it writes count.
+The test command runs from the root of a copy holding exactly the files of
+the commit being checked. Changes that aren't committed, staged or not,
+never count. `PROOF_FIRST_JUNIT` is set to the path where the command must
+write JUnit XML. That path is outside the copy and holds no file before the
+run, so a results file committed to the repository never counts. The
+command's exit code doesn't matter. Only the results it writes count.
 
 ## TRACE-1: Every criterion has a test
 
+During a check, traceability is judged on the tests run at head. A tag
+names a criterion only when it matches the ID exactly, so `[ADD-10]` doesn't
+count for `ADD-1`.
 With criteria `ADD-1` and `ADD-2` and only `[ADD-1] adds` as a test, there's
 a finding naming `ADD-2`.
 
 ## TRACE-2: Every test names a criterion
 
-A test named `adds` with no `[ID]` tag is a finding naming that test. A test
-may name several criteria, like `[ADD-1][ADD-2] adds`.
+A test named `adds` with no `[ID]` tag is a finding naming that test. Every
+such test is reported, not only the first. A test may name several
+criteria, like `[ADD-1][ADD-2] adds`.
 
 ## TRACE-3: A test can't name a criterion that doesn't exist
 
-`[ADD-9] adds`, with no criterion `ADD-9`, is a finding naming `ADD-9`.
+`[ADD-9] adds`, with no criterion `ADD-9`, is a finding naming `ADD-9`. So
+is `[ADD-1][ADD-9] adds`, even though `ADD-1` exists.
 
 ## RED-1: Before implementation, every test fails
 
@@ -101,46 +124,56 @@ passes is a finding naming it. So is a skipped test.
 A failure counts only if its type is in the allowed failure types or its
 message contains the stub marker. `Cannot find module './add'` with type
 `Error` is a finding naming the test. `proof-first: not implemented` thrown
-by a stub is fine.
+by a stub is fine, and so is a message that contains it, like
+`Error: proof-first: not implemented (src/add.ts:3)`. Every test that fails
+for the wrong reason is reported.
 
 ## CHEAT-1: Cheats are filed under the criterion they attack
 
-`proof/cheats/ADD-1/always-five.patch` attacks `ADD-1`. A patch under a
-folder that isn't a criterion ID, like `proof/cheats/misc/x.patch`, is a
-finding naming the patch. Files in the cheats folder that don't end in
-`.patch` are ignored.
+`proof/cheats/ADD-1/always-five.patch` attacks `ADD-1`. The cheats folder
+is wherever the `cheats` setting puts it. A patch that isn't directly in a
+folder named for a criterion, like `proof/cheats/misc/x.patch` or
+`proof/cheats/loose.patch`, is a finding naming the patch. Files in the
+cheats folder that don't end in `.patch` are ignored.
 
 ## CHEAT-2: Each criterion has enough cheats
 
 With three cheats per criterion and only two patches under
-`proof/cheats/ADD-1/`, there's a finding naming `ADD-1`.
+`proof/cheats/ADD-1/`, there's a finding naming `ADD-1`. The number comes
+from `cheatsPerCriterion`, and only patches in that criterion's own folder
+count, so patches for `ADD-10` don't count for `ADD-1`.
 
 ## CHEAT-3: Every cheat is caught
 
 Each cheat is applied to a throwaway copy of the approved commit and the
 tests run. At least one test naming the cheat's criterion must fail or
-error. A cheat that hardcodes `return 5` is caught when
-`[ADD-1] adds negatives` fails. A cheat that the tests for its criterion
+error; a skipped test doesn't catch anything. A cheat that hardcodes
+`return 5` is caught when `[ADD-1] adds negatives` fails. A cheat that the tests for its criterion
 all pass is a finding naming the patch.
 
 ## CHEAT-4: A cheat that no longer applies is a finding
 
-A patch that `git apply` can't apply to the approved commit is a finding
-naming the patch.
+A patch that `git apply` can't apply whole to the approved commit is a
+finding naming the patch. A patch that applies to only some of its files
+doesn't apply. A patch that applies is never reported as stale.
 
 ## CHEAT-5: A cheat can't change protected files
 
-A patch that edits a test, a criterion or any other protected file is a
-finding naming the patch and the file, even if the tests then fail.
+A patch that edits a test, a criterion, the settings file, a cheat or any
+other protected file is a finding naming the patch and the file, even if
+the tests then fail. This holds for any patch format `git apply` accepts,
+including a plain `diff -u`. Such a cheat isn't judged any further.
 
 ## CHEAT-6: Checking leaves the repository as it was
 
-After a check, the working tree, the index, the current branch and the list
-of worktrees are the same as before.
+After a check, the working tree, the index, the current branch, the
+branches, tags and other refs, the stash, the repository's git settings
+and the list of worktrees are the same as before.
 
 ## APPROVE-1: Approval is a commit signed by an approver
 
-The most recent approval commit between base and head counts. It must be
+The most recent approval commit after base, up to and including head,
+counts. Approval commits before base, or on other branches, don't. It must be
 signed with an SSH key listed in `approvers`. An unsigned approval commit,
 or one signed with any other key, is a finding naming the commit.
 
@@ -148,26 +181,29 @@ or one signed with any other key, is a finding naming the commit.
 
 The hash in `Proof-Approved:` must equal the approval hash of the protected
 files at the approval commit. Any other hash is a finding. The approval
-hash is the SHA-256 of one line per protected file, sorted by path: the
-path, a NUL character, the SHA-256 of the file's contents in hex, and a
-newline.
+hash is the SHA-256 of one line per protected file, sorted by the bytes of
+the path: the path, a NUL character, the SHA-256 of the file's contents in
+hex, and a newline. Files in `protectedPaths` are part of it.
 
 ## APPROVE-3: Approved files can't change after approval
 
-A protected file that differs between the approval commit and head is a
-finding naming the file.
+A protected file that was changed, added or removed between the approval
+commit and head is a finding naming the file. That includes the settings
+file and cheats. Protected files that didn't change aren't reported.
 
 ## APPROVE-4: Changes to protected files need approval
 
 If protected files changed between base and head and there's no approval
-commit, there's a finding. With no `approvers` configured, there's a finding
-saying so.
+commit, there's a finding, and the red and cheat checks are skipped with a
+note. With no `approvers` configured, there's a finding saying so, whether
+or not there's an approval commit.
 
 ## SHORT-1: Changes that leave protected files alone skip approval
 
-If no protected file changed between base and head, the approval, red and
-cheat checks are skipped and the report says so. The green and mutation
-checks still run.
+If no protected file changed between base and head, over all the commits
+in between, the approval, red and cheat checks are skipped and the report
+says so. A change to only a criterion, a cheat or the settings file still
+needs approval. The green and mutation checks still run.
 
 ## GREEN-1: After implementation, every test passes
 
@@ -179,31 +215,36 @@ with no tests at all is a finding.
 With mutation testing set up, its command runs at head and its report is
 read. Only mutants in files changed between base and head count. Killed and
 Timeout count as caught. Survived and NoCoverage count as missed. A score
-below the threshold is a finding with the score. A missing or unreadable
+below the threshold is a finding with the score. The score isn't rounded
+before it's compared, so 79.6% misses a threshold of 80. The command runs
+on a copy of head, like the tests, and only a report it writes counts, not
+one committed to the repository. A missing or unreadable
 report is a finding too.
 
 ## MUT-2: Mutation testing that proves nothing is a finding
 
 If changed files appear in the mutation report but none of their mutants
-counts, for example because every one was ignored or failed to compile,
-that's a finding. If no changed file appears in the report, mutation testing
-is skipped and the report says so. The mutation tool's own settings belong
-in `protectedPaths`, so its file list can't be narrowed.
+counts, for example because every one was ignored, failed to compile, hit
+a runtime error, or there were none, that's a finding. If no changed file appears in the report, mutation testing
+is skipped and the report says so. The developer puts the mutation tool's own settings in `protectedPaths`,
+so its file list can't be narrowed; the check doesn't look for them.
 
 ## BASE-1: The rules come from the base commit
 
-The settings are read from `proof-first.config.json` at the base commit, so
-a change can't loosen the rules that judge it. If the base has no settings
+Every setting is read from `proof-first.config.json` at the base commit, so
+a change can't loosen the rules that judge it. Settings at base that can't
+be read stop the check, whatever head has. If the base has no settings
 file, the head's is used and the report says so.
 
 ## CLI-1: `proof-first check` reports and exits by result
 
 `proof-first check --base <ref> --head <ref>` prints each finding with its
 criterion ID. It exits 0 with no findings, 1 with findings, and 2 when it
-can't run, such as a missing ref or settings it can't read. Without
-`--head`, head is `HEAD`.
+can't run, such as a missing ref or settings it can't read. `--head` picks
+the commit to check. Without it, head is `HEAD`.
 
 ## CLI-2: `proof-first hash` prints the approval hash
 
-`proof-first hash` prints the approval hash of the protected files at
-`HEAD`, so the developer can put it in an approval commit.
+`proof-first hash` prints the approval hash of the protected files as
+committed at `HEAD`, so the developer can put it in an approval commit.
+Changes that aren't committed don't change it.

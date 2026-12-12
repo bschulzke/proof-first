@@ -63,4 +63,23 @@ describe('mutation score', () => {
     const result = checkMutation(report({ 'src/old.js': ['Survived'] }), ['README.md'], 80)
     expect(result).toEqual({ findings: [], skipped: true, score: null })
   })
+
+  it('[MUT-1] does not round the score before comparing it', () => {
+    const statuses: Status[] = [...Array(199).fill('Killed'), ...Array(51).fill('Survived')]
+    const result = checkMutation(report({ 'src/add.js': statuses }), ['src/add.js'], 80)
+    expect(result.score).toBeCloseTo(79.6, 5)
+    expect(result.findings.map((f) => f.rule)).toEqual(['MUT-1'])
+  })
+
+  it('[MUT-2] reports a changed file with no mutants at all', () => {
+    const result = checkMutation(report({ 'src/add.js': [] }), ['src/add.js'], 80)
+    expect(result.skipped).toBe(false)
+    expect(result.findings.map((f) => f.rule)).toEqual(['MUT-2'])
+  })
+
+  it('[MUT-2] does not count runtime errors', () => {
+    const result = checkMutation(report({ 'src/add.js': ['RuntimeError', 'RuntimeError'] }), ['src/add.js'], 80)
+    expect(result.score).toBeNull()
+    expect(result.findings.map((f) => f.rule)).toEqual(['MUT-2'])
+  })
 })

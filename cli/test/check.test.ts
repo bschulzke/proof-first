@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { CheckError, hashAt, runCheck } from '../src/check.js'
 import type { CheckReport, Finding } from '../src/types.js'
-import { CHEATS, CONFIG, type Fixture, IMPLEMENTATION, RUNNER, STUB, key, repoState, settings, story } from './helpers/fixture.js'
+import { CHEATS, CONFIG, CRITERIA, type Fixture, IMPLEMENTATION, RUNNER, STUB, defaultProtected, key, repoState, settings, story } from './helpers/fixture.js'
 
 const made: Fixture[] = []
 afterEach(() => {
@@ -43,9 +43,49 @@ const withMutation = (extra: Record<string, unknown> = {}) =>
   settings({ mutation: { command: 'node tools/mutate.mjs', report: 'reports/mutation.json', threshold: 80 }, ...extra })
 
 describe('a change that does everything right', () => {
-  it('[RUN-1][GREEN-1][CHEAT-3][APPROVE-1] has no findings', async () => {
+  // The control for every check that could report too much: a change that
+  // follows every rule must get no findings at all.
+  it('[RUN-1][JUNIT-2][TRACE-1][TRACE-2][TRACE-3][RED-1][RED-2][CHEAT-1][CHEAT-2][CHEAT-3][CHEAT-4][CHEAT-5][APPROVE-1][APPROVE-2][APPROVE-3][APPROVE-4][GREEN-1][BASE-1] has no findings', async () => {
     const report = await check(make())
     expect(report.findings).toEqual([])
+    expect(report.skipped.map((x) => x.check)).not.toContain('red')
+    expect(report.skipped.map((x) => x.check)).not.toContain('cheats')
+    expect(report.skipped.map((x) => x.check)).not.toContain('approval')
+  })
+
+  it('[RUN-1][CLI-1] checks the head it is given, not HEAD', async () => {
+    const s = make()
+    s.fixture.write({ 'src/add.js': CHEATS.subtract })
+    s.fixture.commit('Break adding after the checked commit')
+    const report = await check(s, s.head)
+    expect(report.findings).toEqual([])
+  })
+
+  it('[RUN-1] ignores staged changes', async () => {
+    const s = make()
+    s.fixture.write({ 'src/add.js': CHEATS.subtract })
+    s.fixture.git('add', 'src/add.js')
+    expect((await check(s)).findings).toEqual([])
+  })
+
+  it('[RUN-1][JUNIT-2] gives the test command a results path outside the copy, with no file there yet', async () => {
+    const guard = [
+      "const p = require('path'), fs = require('fs'), f = process.env.PROOF_FIRST_JUNIT;",
+      "const rel = p.relative(fs.realpathSync(process.cwd()), p.resolve(f));",
+      "if (!f || fs.existsSync(f) || !(rel.startsWith('..') || p.isAbsolute(rel))) process.exit(0);",
+      "require('child_process').execSync('node test/run.mjs', { stdio: 'inherit' });",
+    ].join(' ')
+    const s = make({ config: settings({ tests: { command: `node -e "${guard.replace(/"/g, '\\"')}"` } }) })
+    expect((await check(s)).findings).toEqual([])
+  })
+
+  it('[JUNIT-2] a results file committed to the repository does not count', async () => {
+    const passing = '<testsuites><testsuite name="add"><testcase name="[ADD-1] adds two numbers"/><testcase name="[ADD-1] adds negatives"/></testsuite></testsuites>'
+    const s = make({
+      config: settings({ tests: { command: 'node -e "process.exit(0)"' } }),
+      files: { 'junit.xml': passing, 'results.xml': passing, 'test-results.xml': passing, 'reports/junit.xml': passing },
+    })
+    expect(rules((await check(s)).findings)).toContain('JUNIT-2')
   })
 
   it('[RUN-1] ignores the exit code of the test command', async () => {
@@ -74,6 +114,38 @@ describe('test results', () => {
   })
 })
 
+describe('traceability', () => {
+  it('[TRACE-2] a test at head with no criterion tag is a finding', async () => {
+    const report = await check(
+      make({
+        cases: [
+          ['[ADD-1] adds two numbers', 2, 3, 5],
+          ['[ADD-1] adds negatives', -2, -3, -5],
+          ['adds zero', 0, 0, 0],
+        ],
+      }),
+    )
+    expect(about(report.findings, 'TRACE-2').some((m) => m.includes('adds zero'))).toBe(true)
+  })
+
+  it('[TRACE-1] a criterion with no test is a finding', async () => {
+    const report = await check(make({ files: { 'proof/criteria/add.md': CRITERIA + '\n## ADD-2: Adding zero\n\n0 plus 0 is 0.\n' } }))
+    expect(about(report.findings, 'TRACE-1').some((m) => m.includes('ADD-2'))).toBe(true)
+  })
+
+  it('[TRACE-3] a test naming an unknown criterion is a finding', async () => {
+    const report = await check(
+      make({
+        cases: [
+          ['[ADD-1] adds two numbers', 2, 3, 5],
+          ['[ADD-1][ADD-9] adds negatives', -2, -3, -5],
+        ],
+      }),
+    )
+    expect(about(report.findings, 'TRACE-3').some((m) => m.includes('ADD-9'))).toBe(true)
+  })
+})
+
 describe('before implementation', () => {
   it('[RED-1] a test that already passes on the approved commit is a finding', async () => {
     const report = await check(make({ stub: IMPLEMENTATION }))
@@ -92,6 +164,11 @@ describe('before implementation', () => {
   it('[RED-2] failures from the stub are fine', async () => {
     const report = await check(make())
     expect(rules(report.findings)).not.toContain('RED-2')
+  })
+
+  it('[RED-1] the red run uses the approved commit, not head', async () => {
+    const report = await check(make({ cheats: ['always-five', 'subtract', 'concat'] }))
+    expect(rules(report.findings)).not.toContain('RED-1')
   })
 })
 
@@ -145,6 +222,63 @@ describe('cheats', () => {
     expect(about(report.findings, 'CHEAT-4').some((m) => m.includes('proof/cheats/ADD-1/stale.patch'))).toBe(true)
   })
 
+  it('[CHEAT-1] the cheats folder is wherever the settings put it', async () => {
+    const report = await check(
+      make({
+        config: settings({ cheats: 'attacks/', cheatsPerCriterion: 1 }),
+        cheats: [],
+        patches: (f) => ({ 'attacks/ADD-1/subtract.patch': f.patch({ 'src/add.js': CHEATS.subtract }) }),
+        isProtected: (p) => defaultProtected(p) || p.startsWith('attacks/'),
+      }),
+    )
+    expect(report.findings).toEqual([])
+  })
+
+  it('[CHEAT-2] the number of cheats needed comes from the settings', async () => {
+    const one = await check(make({ config: settings({ cheatsPerCriterion: 1 }), cheats: ['subtract'] }))
+    expect(rules(one.findings)).not.toContain('CHEAT-2')
+    const four = await check(make({ config: settings({ cheatsPerCriterion: 4 }) }))
+    expect(rules(four.findings)).toContain('CHEAT-2')
+  })
+
+  it('[CHEAT-4] a patch that applies to only some of its files is a finding', async () => {
+    const half = (f: Fixture) => {
+      const good = f.patch({ 'src/add.js': CHEATS.subtract })
+      const stale = ['diff --git a/src/other.js b/src/other.js', '--- a/src/other.js', '+++ b/src/other.js', '@@ -1 +1 @@', '-export const other = 2', '+export const other = 3', ''].join('\n')
+      return { 'proof/cheats/ADD-1/half.patch': good + stale }
+    }
+    const report = await check(make({ files: { 'src/other.js': 'export const other = 1\n' }, patches: half }))
+    expect(about(report.findings, 'CHEAT-4').some((m) => m.includes('proof/cheats/ADD-1/half.patch'))).toBe(true)
+  })
+
+  it.each([
+    ['a criterion', 'proof/criteria/add.md', CRITERIA + '\nAnything goes.\n'],
+    ['the settings file', CONFIG, JSON.stringify(settings({ cheatsPerCriterion: 1 }))],
+    ['the cheats folder', 'proof/cheats/ADD-1/planted.patch', 'not a real patch\n'],
+    ['a protectedPaths file', 'src/types.js', 'export const types = 2\n'],
+  ])('[CHEAT-5] a patch that edits %s is a finding naming it', async (_what, file, content) => {
+    const report = await check(
+      make({
+        config: settings({ protectedPaths: ['src/types.js'] }),
+        files: { 'src/types.js': 'export const types = 1\n' },
+        isProtected: (p) => defaultProtected(p) || p === 'src/types.js',
+        patches: (f) => ({ 'proof/cheats/ADD-1/sneaky.patch': f.patch({ 'src/add.js': CHEATS['always-five'], [file]: content }) }),
+      }),
+    )
+    const touched = about(report.findings, 'CHEAT-5')
+    expect(touched.some((m) => m.includes('proof/cheats/ADD-1/sneaky.patch') && m.includes(file))).toBe(true)
+  })
+
+  it('[CHEAT-5] a plain diff -u patch that edits a test is a finding', async () => {
+    const weakRunner = RUNNER.replace('assert.equal(mod.add(a, b), sum)', 'void sum')
+    const plain = (f: Fixture) => {
+      const diff = f.patch({ 'src/add.js': CHEATS['always-five'], 'test/run.mjs': weakRunner })
+      return { 'proof/cheats/ADD-1/plain.patch': diff.split('\n').filter((l) => !l.startsWith('diff --git') && !l.startsWith('index ')).join('\n') }
+    }
+    const report = await check(make({ patches: plain }))
+    expect(about(report.findings, 'CHEAT-5').some((m) => m.includes('proof/cheats/ADD-1/plain.patch') && m.includes('test/run.mjs'))).toBe(true)
+  })
+
   it('[CHEAT-5] a patch that edits a test is a finding naming the patch and the test', async () => {
     const weakRunner = RUNNER.replace('assert.equal(mod.add(a, b), sum)', 'void sum')
     const report = await check(
@@ -165,6 +299,16 @@ describe('cheats', () => {
     s.fixture.write({ 'notes.txt': 'scratch\n', 'README.md': '# Adding, edited\n' })
     s.fixture.git('add', 'README.md')
     s.fixture.write({ 'src/add.js': CHEATS.subtract })
+    const before = repoState(s.fixture)
+    await check(s)
+    expect(repoState(s.fixture)).toEqual(before)
+  })
+
+  it('[CHEAT-6] a check leaves tags, the stash and git settings as they were', async () => {
+    const s = make()
+    s.fixture.git('tag', 'v1', s.base)
+    s.fixture.write({ 'README.md': '# Stashed\n' })
+    s.fixture.git('stash', 'push', '-q', '-m', 'wip')
     const before = repoState(s.fixture)
     await check(s)
     expect(repoState(s.fixture)).toEqual(before)
@@ -195,6 +339,24 @@ describe('approval', () => {
     expect(rules((await check(make({ approvals: [{}, { sign: 'stranger' }] }))).findings)).toContain('APPROVE-1')
   })
 
+  it('[APPROVE-1][APPROVE-4] an approval from before base does not count', async () => {
+    const s = make()
+    s.fixture.write({ 'test/run.mjs': RUNNER + '// more\n' })
+    const next = s.fixture.commit('Change a test without approval')
+    const report = await runCheck({ repo: s.fixture.dir, base: s.head, head: next })
+    expect(rules(report.findings)).toContain('APPROVE-4')
+    expect(report.skipped.map((x) => x.check)).toContain('red')
+    expect(report.skipped.map((x) => x.check)).toContain('cheats')
+  })
+
+  it('[APPROVE-1][APPROVE-4] an approval on another branch does not count', async () => {
+    const s = make({ approvals: [] })
+    s.fixture.git('checkout', '-q', '-b', 'side', s.head)
+    s.fixture.approve()
+    s.fixture.git('checkout', '-q', 'main')
+    expect(rules((await check(s)).findings)).toContain('APPROVE-4')
+  })
+
   it('[APPROVE-1] a key listed only in the head settings does not count', async () => {
     const report = await check(
       make({
@@ -218,6 +380,40 @@ describe('approval', () => {
     expect(await hashAt(s.fixture.dir, s.approval)).toBe(s.fixture.hash(s.approval))
   })
 
+  it('[APPROVE-2] files in protectedPaths are part of the approval hash', async () => {
+    const config = settings({ protectedPaths: ['src/types.js'] })
+    const files = { 'src/types.js': 'export const types = 1\n' }
+    const right = await check(make({ config, files, isProtected: (p) => defaultProtected(p) || p === 'src/types.js' }))
+    expect(rules(right.findings)).not.toContain('APPROVE-2')
+    const wrong = await check(make({ config, files }))
+    expect(rules(wrong.findings)).toContain('APPROVE-2')
+  })
+
+  it.each([
+    ['the settings file', CONFIG, JSON.stringify(settings({ cheatsPerCriterion: 1 }))],
+    ['a cheat', 'proof/cheats/ADD-1/subtract.patch', ''],
+    ['a new test file', 'test/more.mjs', '// more\n'],
+  ])('[APPROVE-3] %s changed after approval is a finding naming it', async (_what, file, content) => {
+    const report = await check(make({ after: { [file]: content } }))
+    expect(about(report.findings, 'APPROVE-3').some((m) => m.includes(file))).toBe(true)
+  })
+
+  it('[APPROVE-3] a protected file removed after approval is a finding naming it', async () => {
+    const s = make({ files: { 'test/extra.mjs': '// extra\n' } })
+    s.fixture.remove('test/extra.mjs')
+    const next = s.fixture.commit('Remove a test')
+    const report = await check(s, next)
+    expect(about(report.findings, 'APPROVE-3').some((m) => m.includes('test/extra.mjs'))).toBe(true)
+  })
+
+  it('[APPROVE-3] only the changed file is named', async () => {
+    const report = await check(make({ after: { 'test/more.mjs': '// more\n' } }))
+    const changed = about(report.findings, 'APPROVE-3')
+    expect(changed).toHaveLength(1)
+    expect(changed[0]).not.toContain('test/run.mjs')
+    expect(changed[0]).not.toContain('proof/criteria/add.md')
+  })
+
   it('[APPROVE-3] a test changed after approval is a finding naming it', async () => {
     const extra = RUNNER.replace('["[ADD-1] adds negatives",-2,-3,-5]', '["[ADD-1] adds negatives",-2,-3,-5],["[ADD-1] adds zero",0,0,0]')
     expect(extra).not.toBe(RUNNER)
@@ -235,6 +431,11 @@ describe('approval', () => {
     expect(rules(report.findings)).toContain('APPROVE-4')
   })
 
+  it('[APPROVE-4] no approvers is reported even with no approval commit', async () => {
+    const report = await check(make({ config: { tests: { command: 'node test/run.mjs' } }, approvals: [] }))
+    expect(about(report.findings, 'APPROVE-4').some((m) => /approvers/.test(m))).toBe(true)
+  })
+
   it('[APPROVE-4] no approvers in the settings is a finding saying so', async () => {
     const report = await check(make({ config: { tests: { command: 'node test/run.mjs' } } }))
     expect(about(report.findings, 'APPROVE-4').some((m) => /approvers/.test(m))).toBe(true)
@@ -250,6 +451,37 @@ describe('changes that leave protected files alone', () => {
     expect(report.findings).toEqual([])
     expect(report.skipped.map((x) => x.check).sort()).toEqual(expect.arrayContaining(['approval', 'cheats', 'red']))
     expect(report.skipped.map((x) => x.check)).not.toContain('green')
+  })
+
+  it.each([
+    ['a criterion', 'proof/criteria/add.md', CRITERIA + '\nOne more example: 1 plus 1 is 2.\n'],
+    ['a cheat', 'proof/cheats/ADD-1/extra.patch', '# not really a patch\n'],
+    ['the settings file', CONFIG, JSON.stringify(settings({ cheatsPerCriterion: 2 }))],
+  ])('[SHORT-1] a change to only %s still needs approval', async (_what, file, content) => {
+    const s = make()
+    s.fixture.write({ [file]: content })
+    const next = s.fixture.commit('Change a protected file')
+    const report = await runCheck({ repo: s.fixture.dir, base: s.head, head: next })
+    expect(rules(report.findings)).toContain('APPROVE-4')
+    expect(report.skipped.map((x) => x.check)).not.toContain('approval')
+  })
+
+  it('[SHORT-1] looks at every commit in the change, not only the last', async () => {
+    const s = make()
+    s.fixture.write({ 'test/run.mjs': RUNNER + '// more\n' })
+    s.fixture.commit('Change a test')
+    s.fixture.write({ 'README.md': '# Adding numbers\n' })
+    const next = s.fixture.commit('Tidy the readme')
+    const report = await runCheck({ repo: s.fixture.dir, base: s.head, head: next })
+    expect(rules(report.findings)).toContain('APPROVE-4')
+  })
+
+  it('[SHORT-1][MUT-1] still run mutation testing', async () => {
+    const s = make({ config: withMutation(), after: { 'tools/mutate.mjs': mutationTool({ 'src/add.js': ['Killed'] }) } })
+    s.fixture.write({ 'src/add.js': 'export function add(a, b) {\n  return b + a\n}\n', 'tools/mutate.mjs': mutationTool({ 'src/add.js': ['Survived', 'Killed'] }) })
+    const next = s.fixture.commit('Tidy adding')
+    const report = await runCheck({ repo: s.fixture.dir, base: s.head, head: next })
+    expect(rules(report.findings)).toEqual(['MUT-1'])
   })
 
   it('[SHORT-1][GREEN-1] still run the tests', async () => {
@@ -308,6 +540,29 @@ describe('mutation testing', () => {
     expect(rules(report.findings)).toContain('MUT-1')
   })
 
+  it('[MUT-1] a score just under the threshold is not rounded up', async () => {
+    const statuses = [...Array(199).fill('Killed'), ...Array(51).fill('Survived')]
+    const report = await check(make({ config: withMutation(), after: { 'tools/mutate.mjs': mutationTool({ 'src/add.js': statuses }) } }))
+    expect(rules(report.findings)).toContain('MUT-1')
+  })
+
+  it('[MUT-1] a report committed to the repository does not count', async () => {
+    const passing = JSON.stringify({ schemaVersion: '2', thresholds: { high: 80, low: 60 }, files: { 'src/add.js': { language: 'javascript', source: '', mutants: [{ id: '1', mutatorName: 'x', status: 'Killed' }] } } })
+    const report = await check(make({ config: withMutation(), after: { 'tools/mutate.mjs': 'process.exit(0)\n', 'reports/mutation.json': passing } }))
+    expect(rules(report.findings)).toContain('MUT-1')
+  })
+
+  it('[MUT-1] mutation testing runs on head, not on uncommitted files', async () => {
+    const s = make({ config: withMutation(), after: { 'tools/mutate.mjs': mutationTool({ 'src/add.js': ['Killed', 'Survived', 'Survived'] }) } })
+    s.fixture.write({ 'tools/mutate.mjs': mutationTool({ 'src/add.js': ['Killed'] }) })
+    expect(rules((await check(s)).findings)).toContain('MUT-1')
+  })
+
+  it('[MUT-2] a changed file with no mutants is a finding', async () => {
+    const report = await check(make({ config: withMutation(), after: { 'tools/mutate.mjs': mutationTool({ 'src/add.js': [] }) } }))
+    expect(rules(report.findings)).toContain('MUT-2')
+  })
+
   it('[MUT-2] changed files whose mutants all go uncounted are a finding', async () => {
     const report = await check(
       make({ config: withMutation(), after: { 'tools/mutate.mjs': mutationTool({ 'src/add.js': ['Ignored', 'CompileError'] }) } }),
@@ -336,6 +591,41 @@ describe('where the rules come from', () => {
     expect(report.notes.some((n) => n.includes(CONFIG))).toBe(true)
   })
 
+  it('[BASE-1] a red setting loosened in the change does not judge it', async () => {
+    const report = await check(
+      make({ stub: null, files: { [CONFIG]: JSON.stringify(settings({ red: { failureTypes: ['AssertionError', 'Error'] } })) } }),
+    )
+    expect(rules(report.findings)).toContain('RED-2')
+  })
+
+  it('[BASE-1] a mutation threshold lowered in the change does not judge it', async () => {
+    const report = await check(
+      make({
+        config: withMutation(),
+        files: { [CONFIG]: JSON.stringify(withMutation({ mutation: { command: 'node tools/mutate.mjs', report: 'reports/mutation.json', threshold: 10 } })) },
+        after: { 'tools/mutate.mjs': mutationTool({ 'src/add.js': ['Killed', 'Survived'] }) },
+      }),
+    )
+    expect(rules(report.findings)).toContain('MUT-1')
+  })
+
+  it('[BASE-1] protected paths dropped in the change still count', async () => {
+    const report = await check(
+      make({
+        config: settings({ protectedPaths: ['src/types.js'] }),
+        files: { 'src/types.js': 'export const types = 1\n', [CONFIG]: JSON.stringify(settings()) },
+        isProtected: (p) => defaultProtected(p) || p === 'src/types.js',
+        after: { 'src/types.js': 'export const types = 2\n' },
+      }),
+    )
+    expect(about(report.findings, 'APPROVE-3').some((m) => m.includes('src/types.js'))).toBe(true)
+  })
+
+  it('[BASE-1] unreadable settings at base stop the check even when head has good ones', async () => {
+    const s = make({ configText: '{ not json', files: { [CONFIG]: JSON.stringify(settings()) } })
+    await expect(check(s)).rejects.toBeInstanceOf(CheckError)
+  })
+
   it('[BASE-1] settings at base that cannot be read stop the check', async () => {
     const s = make()
     s.fixture.write({ [CONFIG]: '{ not json' })
@@ -359,5 +649,13 @@ describe('refs', () => {
   it('[CLI-2] the hash at HEAD is the approval hash of the protected files', async () => {
     const s = make()
     expect(await hashAt(s.fixture.dir)).toBe(s.fixture.hash('HEAD'))
+  })
+
+  it('[CLI-2] the hash ignores changes that are not committed', async () => {
+    const s = make()
+    const committed = s.fixture.hash('HEAD')
+    s.fixture.write({ 'test/run.mjs': RUNNER + '// edited\n', 'test/new.mjs': '// new\n' })
+    s.fixture.git('add', 'test/new.mjs')
+    expect(await hashAt(s.fixture.dir)).toBe(committed)
   })
 })
