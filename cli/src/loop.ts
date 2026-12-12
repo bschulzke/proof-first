@@ -302,7 +302,12 @@ async function gitEditor(root: string): Promise<string> {
 }
 
 function writerTask(spec: string, config: ProofConfig, gaps: string[] = []): string {
-  const parts = ["Write acceptance criteria and failing tests for the developer's spec below.", where(config), `The developer's spec, exactly as written:\n\n${spec}`]
+  const parts = [
+    "Write acceptance criteria and failing tests for the developer's spec below.",
+    "Criteria and tests already in the working tree are what was asked for before. The spec may add to them or change them: change an existing criterion and its tests in place, keeping its ID, and remove a criterion and its tests only when the spec drops it.",
+    where(config),
+    `The developer's spec, exactly as written:\n\n${spec}`,
+  ]
   if (gaps.length > 0) parts.push(`A cheater got wrong code past your tests. Close these gaps, as the cheater wrote them:\n\n${gaps.join('\n')}`)
   return parts.join('\n\n')
 }
@@ -346,6 +351,9 @@ async function summarize(input: SummaryInput): Promise<{ text: string; findings:
     return !was || was.title !== c.title || was.description !== c.description || was.file !== c.file
   })
   lines.push('Criteria added or changed:', ...(changed.length > 0 ? changed.map((c) => `  ${c.id}: ${c.title}`) : ['  none']), '')
+  const now = 'criteria' in atLast ? atLast.criteria : []
+  const removed = 'criteria' in atLast ? old.filter((o) => !now.some((c) => c.id === o.id)) : []
+  if (removed.length > 0) lines.push('Criteria removed:', ...removed.map((c) => `  ${c.id}: ${c.title}`), '')
 
   const lastRun = await testCommit(repo, config, last, 'the working tree')
   const firstRun = first === last ? lastRun : await testCommit(repo, config, first, "the test-writer's first session")

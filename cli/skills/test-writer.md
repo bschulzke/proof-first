@@ -10,6 +10,10 @@ Your task gives you the developer's spec, where criteria and tests go, and the s
 - **Tests for every criterion**, in the test paths. Every test's name starts with the IDs it proves, like `[ADD-1] adds negatives`. Each test holds the app to everything its criterion says, not just the happy path: a cheater session will try a lazy or overfitting implementation that still passes them.
 - **Proof they fail for the right reason.** Run the project's test command. With no implementation, each new test fails on an assertion or on the stub marker, never on a setup error, a type error or a broken fixture.
 
+## When criteria already exist
+
+The criteria and tests already in the working tree are what was asked for before. A spec may add to them or change them. Change an existing criterion and its tests in place, keeping its ID, rather than writing it again under a new one. Remove a criterion and its tests only when the spec drops it.
+
 ## Limits
 
 - Test through the interface the criterion is about, never through internals the implementer will write.

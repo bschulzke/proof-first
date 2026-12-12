@@ -401,6 +401,23 @@ describe('the test-writer', () => {
     expect(first.session.task).toContain(spec)
   })
 
+  it('[TW-1] is told that existing criteria are earlier asks the spec may change, keeping IDs, and removed only when dropped', async () => {
+    const p = loopProject()
+    const fake = usualAgent()
+    expect((await loopWith(fake.agent, p.dir, specFile())).code).toBe(0)
+    const task = fake.seen[0]!.session.task
+    expect(task).toMatch(/already in the working tree/)
+    expect(task).toMatch(/keeping its ID/)
+    expect(task).toMatch(/remove a criterion[^.]*only when the spec drops it/)
+  })
+
+  it("[TW-1] the test-writer's skill says the same about existing criteria", () => {
+    const text = skill('test-writer')
+    expect(text).toMatch(/already in the working tree/)
+    expect(text).toMatch(/keeping its ID/)
+    expect(text).toMatch(/only when the spec drops it/)
+  })
+
   it('[TW-1] is told the criteria folder, the test paths and the stub marker from the settings at the start, committed or not', async () => {
     const p = loopProject()
     p.write({
@@ -618,6 +635,38 @@ describe('the approval stop', () => {
     expect(ran.stdout).toContain('OLD-2: Changing things')
     expect(ran.stdout).toContain('ADD-1: Adding two numbers')
     expect(ran.stdout).not.toContain('OLD-1: Keeping things')
+  })
+
+  it('[STOP-1] lists each criterion removed since the start under Criteria removed', async () => {
+    const p = loopProject({
+      files: {
+        'proof/criteria/old.md': '# Old\n\n## OLD-1: Keeping things\n\nKept as is.\n\n## OLD-2: Dropping things\n\nGoing away.\n',
+        'test/old.mjs': '// old tests\n',
+      },
+    })
+    const fake = fakeAgent({
+      'test-writer': [
+        (dir, session) => {
+          firstTestWriter(dir, session)
+          writeIn(dir, { 'proof/criteria/old.md': '# Old\n\n## OLD-1: Keeping things\n\nKept as is.\n' })
+        },
+      ],
+      cheater: [nothingFound],
+    })
+    const ran = await loopWith(fake.agent, p.dir, specFile())
+    const at = ran.stdout.indexOf('Criteria removed:')
+    expect(at).toBeGreaterThan(-1)
+    const section = ran.stdout.slice(at).split('\n\n')[0]!
+    expect(section).toContain('OLD-2: Dropping things')
+    expect(section).not.toContain('OLD-1')
+    expect(section).not.toContain('ADD-1')
+  })
+
+  it('[STOP-1] has no Criteria removed heading when none were removed', async () => {
+    const p = loopProject({ files: { 'proof/criteria/old.md': '# Old\n\n## OLD-1: Keeping things\n\nKept as is.\n' } })
+    const ran = await loopWith(usualAgent().agent, p.dir, specFile())
+    expect(ran.stdout).toContain('Criteria added or changed:')
+    expect(ran.stdout).not.toContain('Criteria removed')
   })
 
   it("[STOP-1] doesn't list a criterion the developer changed before the start and no session touched", async () => {
