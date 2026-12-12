@@ -8,6 +8,7 @@
     "README.md",
     "cli/proof/",
     "cli/src/types.ts",
+    "cli/src/bin.ts",
     "cli/tsconfig.json",
     "cli/vitest.config.ts"
   ],

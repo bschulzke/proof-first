@@ -109,3 +109,29 @@ export interface AgentAdapter {
   /** Resolves when the session has ended. Rejects, naming the role, when it can't run or fails. */
   run(session: Session): Promise<void>
 }
+
+/** Where a command runs and writes. */
+export interface Io {
+  cwd: string
+  stdout: (text: string) => void
+  stderr: (text: string) => void
+  /** The terminal proof-first runs in, when it runs in one (TERM-1). */
+  terminal?: Terminal
+}
+
+/** The developer's terminal (TERM-1). */
+export interface Terminal {
+  /**
+   * Writes the question to standard error and resolves to the line the
+   * developer types, without its line ending, or null when input ends first.
+   */
+  ask(question: string): Promise<string | null>
+}
+
+/** The parts of the running process that proof-first's Io comes from (TERM-1). */
+export interface ProcessStreams {
+  cwd(): string
+  stdin: NodeJS.ReadableStream & { isTTY?: boolean }
+  stdout: NodeJS.WritableStream
+  stderr: NodeJS.WritableStream & { isTTY?: boolean }
+}

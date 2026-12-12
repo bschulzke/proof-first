@@ -4,11 +4,8 @@ import { init } from './init.js'
 import { loop } from './loop.js'
 import type { CheckReport } from './types.js'
 
-export interface Io {
-  cwd: string
-  stdout: (text: string) => void
-  stderr: (text: string) => void
-}
+export type { Io } from './types.js'
+import type { Io } from './types.js'
 
 const USAGE = `Usage:
   proof-first init --ref <sha> [--test-command <command>] [--approver <key.pub>]
