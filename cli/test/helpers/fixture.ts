@@ -51,12 +51,10 @@ export const RUNNER = runner([
   ['[ADD-1] adds negatives', -2, -3, -5],
 ])
 
-/** Wrong implementations of add. The tests catch the first three; the last passes them. */
-export const CHEATS = {
+/** Wrong implementations of add, which the tests catch. */
+export const WRONG = {
   'always-five': 'export function add(a, b) {\n  return 5\n}\n',
   subtract: 'export function add(a, b) {\n  return a - b\n}\n',
-  concat: 'export function add(a, b) {\n  return Number(`${a}${b}`)\n}\n',
-  lookup: 'export function add(a, b) {\n  return a === -2 ? -5 : 5\n}\n',
 } as const
 
 export interface Key {
@@ -86,8 +84,6 @@ export interface Fixture {
   remove(...paths: string[]): void
   /** Commits everything and returns the new commit's SHA. */
   commit(message: string, options?: { sign?: 'approver' | 'stranger' }): string
-  /** A patch that turns the current files into these, without changing anything. */
-  patch(files: Record<string, string>): string
   /** The approval hash of the protected files at a commit, computed from APPROVE-2's definition. */
   hash(ref?: string, protectedPaths?: (path: string) => boolean): string
   /** An empty approval commit. Signed by the approver unless told otherwise. */
@@ -97,7 +93,7 @@ export interface Fixture {
 
 /** Protected files under this fixture's settings: the defaults, with test paths ["test/"]. */
 export function defaultProtected(path: string): boolean {
-  return path === CONFIG || path.startsWith('proof/criteria/') || path.startsWith('proof/cheats/') || path.startsWith('test/')
+  return path === CONFIG || path.startsWith('proof/criteria/')|| path.startsWith('test/')
 }
 
 export function createFixture(): Fixture {
@@ -128,25 +124,6 @@ export function createFixture(): Fixture {
       const sign = options.sign ? ['-c', `user.signingkey=${key(options.sign).file}`, 'commit', '-S'] : ['commit']
       git(...sign, '-q', '--allow-empty', '-m', message)
       return git('rev-parse', 'HEAD')
-    },
-    patch(files) {
-      const before = Object.keys(files).map((path) => {
-        try {
-          return [path, readFileSync(join(dir, path), 'utf8')] as const
-        } catch {
-          return [path, null] as const
-        }
-      })
-      fixture.write(files)
-      git('add', '-N', ...Object.keys(files))
-      const diff = git('diff', '--', ...Object.keys(files)) + '\n'
-      for (const [path, content] of before) {
-        if (content === null) {
-          git('rm', '-q', '--cached', '--', path)
-          rmSync(join(dir, path))
-        } else writeFileSync(join(dir, path), content)
-      }
-      return diff
     },
     hash(ref = 'HEAD', isProtected = defaultProtected) {
       const sha = (data: string | Buffer) => createHash('sha256').update(data).digest('hex')
@@ -187,10 +164,6 @@ export interface StoryOptions {
   cases?: Parameters<typeof runner>[0]
   /** Which files the approval hash covers. Defaults to defaultProtected. */
   isProtected?: (path: string) => boolean
-  /** Which cheats to file under proof/cheats/ADD-1/. Defaults to the three the tests catch. */
-  cheats?: (keyof typeof CHEATS)[]
-  /** More files under the cheats folder, made while the stub is in place. */
-  patches?: (fixture: Fixture) => Record<string, string>
   /** More files to add with the criteria, before approval. */
   files?: Record<string, string>
   /** The code at the approval commit. Defaults to the stub; null leaves it out. */
@@ -208,8 +181,8 @@ export function settings(extra: Record<string, unknown> = {}): Record<string, un
 }
 
 /**
- * The usual life of a change: settings at base; criteria, tests, stub and
- * cheats; a signed approval; then the implementation at head.
+ * The usual life of a change: settings at base; criteria, tests and stub;
+ * a signed approval; then the implementation at head.
  * approval is the last approval commit, or the commit before head when there is none.
  */
 export function story(options: StoryOptions = {}): Story {
@@ -226,14 +199,7 @@ export function story(options: StoryOptions = {}): Story {
     ...(stub === null ? {} : { 'src/add.js': stub }),
     ...options.files,
   })
-  fixture.commit('Criteria, tests and stub for adding')
-  const patches: Record<string, string> = {}
-  for (const name of options.cheats ?? ['always-five', 'subtract', 'concat']) {
-    patches[`proof/cheats/ADD-1/${name}.patch`] = fixture.patch({ 'src/add.js': CHEATS[name] })
-  }
-  Object.assign(patches, options.patches?.(fixture))
-  fixture.write(patches)
-  let approval = fixture.commit('Cheats for adding')
+  let approval = fixture.commit('Criteria, tests and stub for adding')
   for (const a of options.approvals ?? [{}]) {
     approval = fixture.approve(options.isProtected ? { isProtected: options.isProtected, ...a } : a)
   }
@@ -243,7 +209,7 @@ export function story(options: StoryOptions = {}): Story {
   return { fixture, base, approval, head }
 }
 
-/** The state CHEAT-6 says a check must leave alone. */
+/** The state CLEAN-1 says a check must leave alone. */
 export function repoState(fixture: Fixture) {
   return {
     head: fixture.git('rev-parse', 'HEAD'),

@@ -11,8 +11,6 @@ type Raw = Record<string, unknown>
 
 const DEFAULTS = {
   criteria: 'proof/criteria/',
-  cheats: 'proof/cheats/',
-  cheatsPerCriterion: 3,
   testPaths: ['test/'],
   failureTypes: ['AssertionError'],
   stubMarker: 'proof-first: not implemented',
@@ -27,7 +25,7 @@ export function parseConfig(text: string): ProofConfig {
     throw new ConfigError(`${CONFIG_FILE} isn't valid JSON: ${(error as Error).message}`)
   }
   const top = section(raw, '', true)
-  allowOnly(top, '', ['criteria', 'cheats', 'cheatsPerCriterion', 'tests', 'red', 'protectedPaths', 'approvers', 'mutation'])
+  allowOnly(top, '', ['criteria', 'tests', 'red', 'protectedPaths', 'approvers', 'mutation'])
 
   if (top.tests === undefined) throw new ConfigError('The setting tests.command is required')
   const tests = section(top.tests, 'tests')
@@ -52,11 +50,6 @@ export function parseConfig(text: string): ProofConfig {
     }
   }
 
-  const perCriterion = top.cheatsPerCriterion ?? DEFAULTS.cheatsPerCriterion
-  if (typeof perCriterion !== 'number' || !Number.isInteger(perCriterion) || perCriterion < 1) {
-    throw new ConfigError('The setting cheatsPerCriterion must be a whole number of at least 1')
-  }
-
   const stubMarker = red.stubMarker ?? DEFAULTS.stubMarker
   if (typeof stubMarker !== 'string' || stubMarker.trim() === '') {
     // An empty marker is part of every message, so every failure would count as the right one.
@@ -65,8 +58,6 @@ export function parseConfig(text: string): ProofConfig {
 
   return {
     criteria: folder(top.criteria, 'criteria', DEFAULTS.criteria),
-    cheats: folder(top.cheats, 'cheats', DEFAULTS.cheats),
-    cheatsPerCriterion: perCriterion,
     tests: { paths: textList(tests.paths, 'tests.paths', DEFAULTS.testPaths), command },
     red: { failureTypes: textList(red.failureTypes, 'red.failureTypes', DEFAULTS.failureTypes), stubMarker },
     protectedPaths: textList(top.protectedPaths, 'protectedPaths', []),
@@ -78,7 +69,7 @@ export function parseConfig(text: string): ProofConfig {
 /** Whether a path, from the repository root, is a protected file. */
 export function isProtected(config: ProofConfig, path: string): boolean {
   if (path === CONFIG_FILE) return true
-  const patterns = [config.criteria, config.cheats, ...config.tests.paths, ...config.protectedPaths]
+  const patterns = [config.criteria, ...config.tests.paths, ...config.protectedPaths]
   return patterns.some((pattern) => matches(pattern, path))
 }
 
