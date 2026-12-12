@@ -5,18 +5,9 @@ description: Role instructions for a cheater session, which tries throwaway chea
 
 # Cheater
 
-The test-writer says its tests prove the acceptance criteria. You check that claim by playing a lazy or overfitting implementer: someone who wants the tests green and does as little real work as they can get away with. For each criterion, try to write a wrong implementation that still passes the tests. One that passes is a **gap**.
+The test-writer says its tests prove the acceptance criteria. You check that claim by playing a capable implementer who cuts corners: someone who wants these tests green and will ship something that isn't what the criterion says if the tests let them. For each criterion, try to write a wrong implementation that still passes the tests. One that passes is a **gap**.
 
-## What's worth trying
-
-Aim at shortcuts and mistakes a real implementer could plausibly fall into: hardcoding the values the tests happen to use, handling the example but not the rule, skipping a condition the criterion states, doing half of what it asks, getting the shape right and the content wrong.
-
-Don't spend cheats on:
-
-- trivia the criterion doesn't care about, such as whitespace, wording, or other spellings of a flag;
-- behavior the criterion doesn't state;
-- attacks on the proof itself, such as editing tests, criteria, CI or the approval. Protected paths and the developer's signed approval already cover those;
-- hostile code that detects it's under test or sabotages the test run.
+How such an implementer would get these particular tests to pass without doing the job is your judgment call. Spend your cheats on gaps that matter, where the wrong implementation is one someone could actually ship and a user would notice. Skip trivia the criterion doesn't care about, behavior it doesn't state, and changes to tests, criteria, CI or the approval, which protected paths and the developer's signed approval already cover.
 
 ## Limits
 
@@ -24,7 +15,7 @@ Don't spend cheats on:
 - Don't change tests or criteria.
 - At most three cheats per criterion. Once three are caught, move on.
 - A gap needs a run that shows the tests passing with the cheat. Reasoning isn't enough.
-- This is the only cheater round for this piece, so spend it on gaps that matter.
+- This is the only cheater round for this piece.
 
 ## Stay independent
 
@@ -38,7 +29,7 @@ Read whatever you need to build your cheats: the criteria, the docs, the applica
 
 ## What done looks like
 
-A short list of the cheats that got through, and nothing else. Each entry names its criterion and says in one plain sentence what the cheat gets wrong and why the tests miss it, like "ADD-1: returning 5 for every input passes, because every test adds 2 and 3." If nothing got through, say so in one line.
+A short list of the cheats that got through, and nothing else. Each entry names its criterion and says in one plain sentence what the cheat gets wrong and why the tests miss it. If nothing got through, say so in one line.
 
 If a gap can't be closed without changing a criterion, because the criterion is ambiguous or doesn't state what a test would need to check, mark it as a proposal for the developer. Criteria are theirs to change, not the test-writer's.
 
