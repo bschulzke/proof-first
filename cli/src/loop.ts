@@ -1,11 +1,12 @@
-// "proof-first loop": turns a spec into criteria and failing tests, with one
-// cheater round, and stops for the developer's approval.
+// The loop: turns a spec into criteria and failing tests in the developer's
+// working tree, with one cheater round, and stops for their approval. It
+// never touches git: branches and commits are the developer's.
 // Criteria: proof/criteria/loop.md.
 
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, parse, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hashWithRules, readCriteria, testCommit } from './check.js'
 import type { Io } from './cli.js'
@@ -16,13 +17,15 @@ import { checkTrace } from './trace.js'
 import { PERMISSION_MODES, type AgentAdapter, type Finding, type PermissionMode, type ProofConfig, type Role, type Session } from './types.js'
 
 export interface LoopOptions extends Io {
-  /** The spec file, relative to cwd or absolute. */
-  spec: string
+  /** The spec file, relative to cwd or absolute. Without it, the spec comes from the editor (EDIT-1). */
+  spec?: string
   /** Runs the role sessions. */
   agent: AgentAdapter
   /** The permission mode every session runs with. Defaults to acceptEdits (PERM-1). */
   permissionMode?: PermissionMode
 }
+
+const USAGE = 'Usage: proof-first [--spec <file>] [--permission-mode <mode>]'
 
 /** Stops the loop with exit 2 and this message. */
 class Stop extends Error {}
@@ -30,77 +33,104 @@ class Stop extends Error {}
 /** The role skills ship in the proof-first package, next to src/ and dist/ (ROLE-1). */
 const SKILLS = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills')
 
-/** The loop's commits are never signed: a signature is the developer's approval (ROLE-2). */
-const NO_SIGNING = ['-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false']
-const NO_HOUSEKEEPING = ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false']
+/** Everything from this line down in the editor's file is left out of the spec (EDIT-1). */
+const SCISSORS = '# ------------------------ >8 ------------------------'
+const EDITOR_FILE = `\n${SCISSORS}\n# Write what you want built above the line. The line and everything under it are left out.\n# Leave the spec empty to cancel.\n`
 
 /** Runs the loop. Resolves to the exit code. */
 export async function runLoop(options: LoopOptions): Promise<number> {
   let work: string | null = null
+  // The editor's file, and whether it holds a spec worth keeping (EDIT-1).
+  let edited: string | null = null
+  let written = false
+  let code = 2
   try {
     const mode = options.permissionMode ?? 'acceptEdits'
     if (!PERMISSION_MODES.includes(mode)) throw new Stop(`Unknown permission mode "${mode}". Use one of: ${PERMISSION_MODES.join(', ')}.`)
 
-    const repo = new Repo(await repoRoot(options.cwd))
-    const spec = await readSpec(options.cwd, options.spec)
-    const start = await repo.resolve('HEAD')
-    if (!start) throw new Stop('This repository has no commits yet. Run proof-first init and commit its files first.')
-    const config = await settingsAt(repo, start)
-    const branch = `proof-first/${parse(options.spec).name}`
-    await makeBranch(repo, branch, start)
-
-    work = await realpath(await mkdtemp(join(tmpdir(), 'proof-first-loop-')))
-    await mkdir(join(work, 'reports'))
-    const sessions = new Sessions(options.agent, work, mode, config.tests.command)
-    const identity = await committer(repo)
-
-    // TW-1, TW-2: the first test-writer, on a clone of the branch.
-    options.stderr(`proof-first: the test-writer is writing criteria and tests on ${branch}…\n`)
-    let lastReport = await testWriter(sessions, repo, branch, identity, writerTask(spec, config), 'Criteria and tests for the spec')
-    const first = await tip(repo, branch)
-    if ((await tree(repo, first)) === (await tree(repo, start))) {
-      throw new Stop(`The test-writer changed nothing on ${branch}, so there are no criteria or tests to approve.`)
+    // LOOP-1: the refusals, before anything is asked.
+    const root = await repoRoot(options.cwd)
+    const config = await readSettings(root)
+    let spec: string | null = null
+    let specInTree: string | null = null
+    if (options.spec !== undefined) {
+      const file = resolve(options.cwd, options.spec)
+      spec = await readSpec(file, options.spec)
+      specInTree = await inTree(root, file)
+    } else if (!options.terminal) {
+      throw new Stop(`Without a terminal there's no editor for the spec. Give it with --spec <file>.\n${USAGE}`)
     }
 
-    // CHEATER-1, CHEATER-2: one cheater, on a plain copy of the branch's files.
+    // TREE-1
+    await confirmChanges(root, specInTree, options)
+
+    // EDIT-1
+    if (spec === null) {
+      edited = join(await mkdtemp(join(tmpdir(), 'proof-first-spec-')), 'spec.md')
+      spec = await editSpec(edited, options.cwd, root)
+      written = true
+    }
+
+    work = await realpath(await mkdtemp(join(tmpdir(), 'proof-first-loop-')))
+    const snapshots = await Snapshots.create(join(work, 'snapshots'), root)
+    const sessions = new Sessions(options.agent, work, mode, config.tests.command)
+    const start = await snapshots.take()
+
+    // TW-1, TW-2: the first test-writer, in the working tree.
+    options.stderr('proof-first: the test-writer is writing criteria and tests in the working tree…\n')
+    let lastReport = await sessions.run('test-writer', root, writerTask(spec, config))
+    const first = await snapshots.take()
+    if ((await snapshots.tree(first)) === (await snapshots.tree(start))) {
+      throw new Stop('The test-writer changed nothing in the working tree, so there are no criteria or tests to approve.')
+    }
+
+    // CHEATER-1, CHEATER-2: one cheater, on a throwaway copy of the working tree's files.
     options.stderr('proof-first: the cheater is trying to get wrong code past the tests…\n')
-    const cheater = sessions.start('cheater')
-    await mkdir(cheater.dir)
-    await repo.copy(first, cheater.dir)
-    const cheaterReport = await sessions.run(cheater, cheaterTask(config))
-    if (cheaterReport === null) throw new Stop(`The cheater wrote no report, so there's no telling what got through. ${branch} keeps the test-writer's work.`)
+    const cheaterDir = join(work, 'cheater')
+    await mkdir(cheaterDir)
+    await snapshots.repo.copy(first, cheaterDir)
+    if (specInTree !== null) await rm(join(cheaterDir, specInTree), { force: true })
+    const cheaterReport = await sessions.run('cheater', cheaterDir, cheaterTask(config))
+    if (cheaterReport === null) throw new Stop("The cheater wrote no report, so there's no telling what got through. The working tree keeps the test-writer's work.")
     const gaps = cheaterReport.split(/\r?\n/).filter((line) => line.startsWith('- '))
 
     // FIX-1: the gaps go back to the test-writer, once.
+    let last = first
     if (gaps.length > 0) {
       options.stderr(`proof-first: the test-writer is closing ${gaps.length} gap${gaps.length === 1 ? '' : 's'}…\n`)
-      lastReport = await testWriter(sessions, repo, branch, identity, writerTask(spec, config, gaps), "Close the cheater's gaps")
+      lastReport = await sessions.run('test-writer', root, writerTask(spec, config, gaps))
+      last = await snapshots.take()
     }
 
     // STOP-1
-    options.stderr('proof-first: running the tests on the last commit…\n')
-    const last = await tip(repo, branch)
-    const summary = await summarize({ repo, config, start, first, last, branch, gaps, lastReport })
+    options.stderr('proof-first: running the tests on a copy of the working tree…\n')
+    const summary = await summarize({ repo: snapshots.repo, config, start, first, last, gaps, lastReport })
     options.stdout(summary.text)
-    return summary.findings === 0 ? 0 : 1
+    code = summary.findings === 0 ? 0 : 1
+    return code
   } catch (error) {
     if (error instanceof Stop) options.stderr(`proof-first: ${error.message}\n`)
     else options.stderr(`proof-first: the loop stopped on an unexpected error: ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`)
-    return 2
+    return code
   } finally {
     // ROLE-2: no session folder is left behind.
     if (work) await rm(work, { recursive: true, force: true })
+    // EDIT-1: a written spec is kept when the loop stops on an error, so it isn't lost.
+    if (edited) {
+      if (written && code === 2) options.stderr(`proof-first: your spec is kept in ${edited}\n`)
+      else await rm(dirname(edited), { recursive: true, force: true })
+    }
   }
 }
 
-/** "proof-first loop <argv>": reads the options and runs the loop with Claude Code. */
+/** "proof-first [loop] <argv>": reads the options and runs the loop with Claude Code. */
 export async function loop(argv: string[], io: Io): Promise<number> {
   const options = new Map<string, string>()
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     const match = /^--(spec|permission-mode)(?:=(.*))?$/s.exec(arg)
     if (!match) {
-      io.stderr(`proof-first: ${arg.startsWith('-') ? 'unknown option' : 'unexpected argument'} "${arg}". Usage: proof-first loop --spec <file> [--permission-mode <mode>]\n`)
+      io.stderr(`proof-first: ${arg.startsWith('-') ? 'unknown option' : 'unexpected argument'} "${arg}".\n${USAGE}\n`)
       return 2
     }
     const value = match[2] ?? argv[++i]
@@ -110,17 +140,13 @@ export async function loop(argv: string[], io: Io): Promise<number> {
     }
     options.set(match[1]!, value)
   }
-  const spec = options.get('spec')
-  if (spec === undefined) {
-    io.stderr('proof-first: loop needs --spec <file>: the file that says what you want built.\n')
-    return 2
-  }
   const mode = options.get('permission-mode') ?? 'acceptEdits'
   if (!(PERMISSION_MODES as readonly string[]).includes(mode)) {
     io.stderr(`proof-first: unknown permission mode "${mode}". Use one of: ${PERMISSION_MODES.join(', ')}.\n`)
     return 2
   }
-  return runLoop({ ...io, spec, agent: claudeCode, permissionMode: mode as PermissionMode })
+  const spec = options.get('spec')
+  return runLoop({ ...io, ...(spec === undefined ? {} : { spec }), agent: claudeCode, permissionMode: mode as PermissionMode })
 }
 
 /** Runs each session with Claude Code's "claude" command. */
@@ -155,13 +181,7 @@ export const claudeCode: AgentAdapter = {
   },
 }
 
-interface Slot {
-  role: Role
-  dir: string
-  report: string
-}
-
-/** Names session folders and reports, and runs sessions through the adapter. */
+/** Runs sessions through the adapter, each with a report folder of its own (CHEATER-1). */
 class Sessions {
   private count = 0
 
@@ -172,18 +192,16 @@ class Sessions {
     private readonly testCommand: string,
   ) {}
 
-  /** The next session's folder, not made yet, and its report path, outside the folder. */
-  start(role: Role): Slot {
-    const name = `${++this.count}-${role}`
-    return { role, dir: join(this.work, name), report: join(this.work, 'reports', `${name}.md`) }
-  }
-
-  /** Runs a session and resolves to its report, or null when it wrote none. */
-  async run(slot: Slot, task: string): Promise<string | null> {
+  /** Runs a session in dir and resolves to its report, or null when it wrote none. */
+  async run(role: Role, dir: string, task: string): Promise<string | null> {
+    const folder = join(this.work, 'reports', `${++this.count}-${role}`)
+    await mkdir(folder, { recursive: true })
     const session: Session = {
-      ...slot,
-      skill: await readFile(join(SKILLS, `${slot.role}.md`), 'utf8'),
+      role,
+      dir,
+      skill: await readFile(join(SKILLS, `${role}.md`), 'utf8'),
       task,
+      report: join(folder, 'report.md'),
       permissionMode: this.mode,
       testCommand: this.testCommand,
     }
@@ -191,30 +209,100 @@ class Sessions {
       await this.agent.run(session)
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
-      throw new Stop(why.includes(slot.role) ? why : `The ${slot.role} session failed: ${why}`)
+      throw new Stop(why.includes(role) ? why : `The ${role} session failed: ${why}`)
     }
     try {
-      return await readFile(slot.report, 'utf8')
+      return await readFile(session.report, 'utf8')
     } catch {
       return null
     }
   }
 }
 
-/** Runs a test-writer on a clone of the branch and brings its work back to the branch as commits (TW-1, TW-2). */
-async function testWriter(sessions: Sessions, repo: Repo, branch: string, identity: [string, string][], task: string, message: string): Promise<string | null> {
-  const slot = sessions.start('test-writer')
-  // A clone holds only commits, so nothing uncommitted reaches the session, and the developer's checkout stays out of its reach.
-  await git(dirname(slot.dir), ...NO_HOUSEKEEPING, 'clone', '-q', '--no-hardlinks', '--branch', branch, repo.dir, slot.dir)
-  const settings: [string, string][] = [...identity, ['commit.gpgsign', 'false'], ['tag.gpgsign', 'false']]
-  for (const [key, value] of settings) await git(slot.dir, 'config', key, value)
-  const report = await sessions.run(slot, task)
+/**
+ * The working tree's files as commits in a throwaway repository of the
+ * loop's own, so the checks that work on commits can judge them without the
+ * developer's repository being touched.
+ */
+class Snapshots {
+  private count = 0
 
-  await git(slot.dir, 'add', '-A')
-  const staged = await run('git', ['diff', '--cached', '--quiet'], { cwd: slot.dir })
-  if (staged.code !== 0) await git(slot.dir, ...NO_SIGNING, 'commit', '-q', '--no-verify', '-m', `proof-first: ${message}`)
-  await git(repo.dir, ...NO_HOUSEKEEPING, 'fetch', '-q', '--no-tags', '--no-write-fetch-head', slot.dir, `HEAD:refs/heads/${branch}`)
-  return report
+  private constructor(
+    readonly repo: Repo,
+    private readonly root: string,
+  ) {}
+
+  static async create(dir: string, root: string): Promise<Snapshots> {
+    await mustRun(root, ['init', '-q', '--bare', dir])
+    return new Snapshots(new Repo(dir), root)
+  }
+
+  /** A commit of every file in the working tree that git doesn't ignore. */
+  async take(): Promise<string> {
+    const listed = (await mustRun(this.root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])).split('\0')
+    const paths: string[] = []
+    for (const path of new Set(listed)) {
+      if (path !== '' && (await exists(join(this.root, path)))) paths.push(path)
+    }
+    const git = ['--git-dir', this.repo.dir, '--work-tree', this.root, '--literal-pathspecs']
+    const env = cleanEnv({
+      GIT_INDEX_FILE: join(this.repo.dir, `index-${++this.count}`),
+      GIT_AUTHOR_NAME: 'proof-first',
+      GIT_AUTHOR_EMAIL: 'proof-first@localhost',
+      GIT_COMMITTER_NAME: 'proof-first',
+      GIT_COMMITTER_EMAIL: 'proof-first@localhost',
+    })
+    if (paths.length > 0) await mustRun(this.root, [...git, 'add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'], env, paths.join('\0'))
+    const tree = (await mustRun(this.root, [...git, 'write-tree'], env)).trim()
+    return (await mustRun(this.root, [...git, 'commit-tree', tree, '-m', 'The working tree'], env)).trim()
+  }
+
+  async tree(commit: string): Promise<string> {
+    return (await this.repo.text(['rev-parse', `${commit}^{tree}`])).trim()
+  }
+}
+
+/** TREE-1: names the changes in the working tree and asks whether to go on. */
+async function confirmChanges(root: string, specInTree: string | null, options: LoopOptions): Promise<void> {
+  const fields = (await mustRun(root, ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all'])).split('\0')
+  const changed: string[] = []
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i]!
+    if (field === '') continue
+    // A rename or copy is followed by the path it came from.
+    if ('RC'.includes(field[0]!)) i++
+    const path = field.slice(3)
+    if (path !== specInTree) changed.push(path)
+  }
+  if (changed.length === 0) return
+  const list = changed.map((p) => `  ${p}`).join('\n')
+  if (!options.terminal) {
+    throw new Stop(`The working tree has changes that aren't committed:\n${list}\nCommit or stash them first, or run proof-first in a terminal to go on with them.`)
+  }
+  options.stderr(`proof-first: the working tree has changes that aren't committed:\n${list}\nThe sessions will change the working tree alongside them.\n`)
+  const answer = await options.terminal.ask('Go on? [y/N] ')
+  if (answer === null || !/^y(es)?$/i.test(answer.trim())) throw new Stop('Cancelled.')
+}
+
+/** EDIT-1: opens git's editor on a new file and resolves to the spec written above the scissors line. */
+async function editSpec(file: string, cwd: string, root: string): Promise<string> {
+  const named = await run('git', ['var', 'GIT_EDITOR'], { cwd: root })
+  if (named.code !== 0) throw new Stop(`git can't name an editor for the spec: ${named.stderr.trim()}. Set core.editor, or give the spec with --spec <file>.`)
+  const editor = named.stdout.toString('utf8').trim()
+  await writeFile(file, EDITOR_FILE)
+  // Run the way git runs it, so an editor command with arguments works.
+  const result = await new Promise<string>((done) => {
+    const child = spawn('sh', ['-c', `${editor} "$@"`, editor, file], { cwd, env: cleanEnv(), stdio: 'inherit' })
+    child.on('error', (error) => done(`couldn't start: ${error.message}`))
+    child.on('close', (code, signal) => done(code === 0 ? '' : `exited with ${code === null ? `signal ${signal}` : `code ${code}`}`))
+  })
+  if (result !== '') throw new Stop(`The editor (${editor}) ${result}, so there's no spec.`)
+  const text = await readFile(file, 'utf8')
+  const lines = text.split('\n')
+  const at = lines.findIndex((line) => line.replace(/\r$/, '') === SCISSORS)
+  const spec = at === -1 ? text : lines.slice(0, at).map((line) => line + '\n').join('')
+  if (spec.trim() === '') throw new Stop('Cancelled: the spec is empty.')
+  return spec
 }
 
 function writerTask(spec: string, config: ProofConfig, gaps: string[] = []): string {
@@ -242,16 +330,15 @@ interface SummaryInput {
   start: string
   first: string
   last: string
-  branch: string
   gaps: string[]
   lastReport: string | null
 }
 
 /** STOP-1: what the developer reads before approving, and how many findings there are. */
 async function summarize(input: SummaryInput): Promise<{ text: string; findings: number }> {
-  const { repo, config, start, first, last, branch } = input
+  const { repo, config, start, first, last } = input
   const findings: Finding[] = []
-  const lines: string[] = [`Criteria and tests for your approval are on ${branch}.`, '']
+  const lines: string[] = ['Criteria and tests for your approval are in the working tree.', '']
 
   const before = await readCriteria(repo, config, start)
   const atFirst = await readCriteria(repo, config, first)
@@ -264,8 +351,8 @@ async function summarize(input: SummaryInput): Promise<{ text: string; findings:
   })
   lines.push('Criteria added or changed:', ...(changed.length > 0 ? changed.map((c) => `  ${c.id}: ${c.title}`) : ['  none']), '')
 
-  const lastRun = await testCommit(repo, config, last, `${branch}'s last commit`)
-  const firstRun = first === last ? lastRun : await testCommit(repo, config, first, "the test-writer's first commit")
+  const lastRun = await testCommit(repo, config, last, 'the working tree')
+  const firstRun = first === last ? lastRun : await testCommit(repo, config, first, "the test-writer's first session")
   const criteriaCount = (c: typeof atLast) => ('criteria' in c ? c.criteria.length : '?')
   const testCount = (r: typeof lastRun) => ('results' in r ? r.results.length : '?')
   lines.push(`Criteria: ${criteriaCount(atFirst)} → ${criteriaCount(atLast)}`, `Tests: ${testCount(firstRun)} → ${testCount(lastRun)}`, '')
@@ -284,70 +371,62 @@ async function summarize(input: SummaryInput): Promise<{ text: string; findings:
   }
   if (findings.length > 0) lines.push('Findings:', ...findings.map((f) => `[${f.rule}] ${f.message}`), '')
 
-  lines.push(`To approve, read the criteria and tests on ${branch}, then add a commit there, signed with your key, whose message has this line:`)
+  lines.push('To approve, read the criteria and tests, then commit them in a commit signed with your key, whose message has this line:')
   lines.push(`Proof-Approved: ${await hashWithRules(repo.dir, last, start)}`)
   return { text: lines.join('\n') + '\n', findings: findings.length }
 }
 
 async function repoRoot(cwd: string): Promise<string> {
-  const result = await run('git', ['rev-parse', '--show-toplevel'], { cwd })
-  if (result.code !== 0) throw new Stop(`${cwd} isn't inside a git repository`)
-  return result.stdout.toString('utf8').trim()
+  const result = await run('git', ['rev-parse', '--show-toplevel'], { cwd }).catch(() => null)
+  if (result === null || result.code !== 0) throw new Stop(`${cwd} isn't inside a git repository`)
+  return realpath(result.stdout.toString('utf8').trim())
 }
 
-async function readSpec(cwd: string, file: string): Promise<string> {
+/** The settings in the working tree at the start, committed or not. */
+async function readSettings(root: string): Promise<ProofConfig> {
   let text: string
   try {
-    text = await readFile(resolve(cwd, file), 'utf8')
+    text = await readFile(join(root, CONFIG_FILE), 'utf8')
   } catch {
-    throw new Stop(`Can't read the spec file ${file}`)
+    throw new Stop(`There's no ${CONFIG_FILE} in this working tree. Run proof-first init first.`)
   }
-  if (text.trim() === '') throw new Stop(`The spec file ${file} is empty. Write what you want built in it.`)
-  return text
-}
-
-async function settingsAt(repo: Repo, start: string): Promise<ProofConfig> {
-  const text = await repo.file(start, CONFIG_FILE)
-  if (text === null) throw new Stop(`There's no ${CONFIG_FILE} committed at HEAD. Run proof-first init and commit its files first.`)
   try {
-    return parseConfig(text.toString('utf8'))
+    return parseConfig(text)
   } catch (error) {
-    if (error instanceof ConfigError) throw new Stop(`The settings in ${CONFIG_FILE} at HEAD can't be used: ${error.message}`)
+    if (error instanceof ConfigError) throw new Stop(`The settings in ${CONFIG_FILE} can't be used: ${error.message}`)
     throw error
   }
 }
 
-async function makeBranch(repo: Repo, branch: string, start: string): Promise<void> {
-  const valid = await run('git', ['check-ref-format', `refs/heads/${branch}`], { cwd: repo.dir })
-  if (valid.code !== 0) throw new Stop(`${branch} isn't a valid branch name. Rename the spec file.`)
-  if ((await repo.resolve(`refs/heads/${branch}`)) !== null) throw new Stop(`The branch ${branch} already exists. Delete it or rename the spec file.`)
-  // The empty old value makes the branch only if it doesn't exist yet.
-  await git(repo.dir, 'update-ref', '-m', 'proof-first loop', `refs/heads/${branch}`, start, '')
-}
-
-/** The developer's name and email for the loop's commits. */
-async function committer(repo: Repo): Promise<[string, string][]> {
-  const get = async (key: string, fallback: string) => {
-    const result = await run('git', ['config', '--get', key], { cwd: repo.dir })
-    return (result.code === 0 && result.stdout.toString('utf8').trim()) || fallback
+async function readSpec(file: string, named: string): Promise<string> {
+  let text: string
+  try {
+    text = await readFile(file, 'utf8')
+  } catch {
+    throw new Stop(`Can't read the spec file ${named}`)
   }
-  return [
-    ['user.name', await get('user.name', 'proof-first')],
-    ['user.email', await get('user.email', 'proof-first@localhost')],
-  ]
+  if (text.trim() === '') throw new Stop(`The spec file ${named} is empty. Write what you want built in it.`)
+  return text
 }
 
-async function tip(repo: Repo, branch: string): Promise<string> {
-  const sha = await repo.resolve(`refs/heads/${branch}`)
-  if (!sha) throw new Stop(`The branch ${branch} is gone`)
-  return sha
+/** The file's path in the working tree, with "/" between folders, or null when it's outside. */
+async function inTree(root: string, file: string): Promise<string | null> {
+  const path = relative(root, await realpath(file))
+  if (path === '' || path.startsWith('..') || isAbsolute(path)) return null
+  return path.split(sep).join('/')
 }
 
-async function tree(repo: Repo, commit: string): Promise<string> {
-  return (await repo.text(['rev-parse', `${commit}^{tree}`])).trim()
+async function exists(path: string): Promise<boolean> {
+  try {
+    await lstat(path)
+    return true
+  } catch {
+    return false
+  }
 }
 
-async function git(cwd: string, ...args: string[]): Promise<void> {
-  const result = await run('git', args, { cwd })
-  if (result.code !== 0) throw new Error(`git ${args.find((a) => !a.startsWith('-') && !a.includes('='))} failed: ${result.stderr.trim()}`)
+async function mustRun(cwd: string, args: string[], env?: NodeJS.ProcessEnv, input?: string): Promise<string> {
+  const result = await run('git', args, { cwd, ...(env ? { env } : {}), ...(input === undefined ? {} : { input }) })
+  if (result.code !== 0) throw new Error(`git ${args.find((a) => /^[a-z-]+$/.test(a) && !a.startsWith('-'))} failed: ${result.stderr.trim()}`)
+  return result.stdout.toString('utf8')
 }
