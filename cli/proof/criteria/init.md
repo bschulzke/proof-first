@@ -99,8 +99,11 @@ head commit as `--head`. Nothing skips or excuses that step, and its exit
 code is the job's. The workflow grants only read access to contents, uses no
 secrets, drops checkout credentials, pins every action to a full commit SHA
 and keeps `${{ }}` out of `run` scripts. `--ref` must be a full
-40-character lower-case commit SHA; without it, or with anything else,
-`init` is refused naming `--ref`.
+40-character lower-case commit SHA; with anything else, `init` is refused
+naming `--ref`. Without it, the workflow pins the commit of the proof-first
+that's running: the commit checked out in the git repository whose `cli`
+folder holds the running package. When the running package isn't in such a
+repository, `init` without `--ref` is refused naming `--ref`.
 
 ## AGENT-1: `CLAUDE.md` gets the rules block
 

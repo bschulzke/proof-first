@@ -4,6 +4,7 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Io } from './cli.js'
 import { CONFIG_FILE } from './config.js'
 import { Repo, run } from './git.js'
@@ -11,6 +12,8 @@ import { Repo, run } from './git.js'
 const WORKFLOW_FILE = '.github/workflows/proof-first.yml'
 const AGENT_FILE = 'CLAUDE.md'
 const OPTIONS = ['test-command', 'approver', 'ref']
+/** The proof-first package folder that's running: cli/ in a checkout of bschulzke/proof-first. */
+const PACKAGE = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 const START = '<!-- proof-first:start -->'
 const END = '<!-- proof-first:end -->'
@@ -39,10 +42,9 @@ export async function init(argv: string[], io: Io): Promise<number> {
     const root = await repoRoot(io.cwd)
     const repo = new Repo(root)
 
-    const ref = options.get('ref')
-    if (ref === undefined || !/^[0-9a-f]{40}$/.test(ref)) {
-      throw new Refused('--ref must be the full 40-character commit SHA of bschulzke/proof-first to run in CI')
-    }
+    const ref = options.get('ref') ?? (await runningCommit())
+    if (ref === null) throw new Refused(`--ref is needed: this proof-first isn't running from a git checkout of bschulzke/proof-first, so there's no commit to pin for CI`)
+    if (!/^[0-9a-f]{40}$/.test(ref)) throw new Refused('--ref must be the full 40-character commit SHA of bschulzke/proof-first to run in CI')
     for (const path of [CONFIG_FILE, WORKFLOW_FILE, AGENT_FILE]) insideRepo(root, path)
 
     // Work out every file first, so a refusal leaves the project as it was.
@@ -99,6 +101,18 @@ function readOptions(args: string[]): Map<string, string> {
     options.set(match[1]!, value)
   }
   return options
+}
+
+/** CI-1: the commit checked out in the git repository whose cli folder holds this package, or null. */
+async function runningCommit(): Promise<string | null> {
+  const repo = new Repo(PACKAGE)
+  try {
+    const top = (await repo.text(['rev-parse', '--show-toplevel'])).trim()
+    if (realpathSync(join(top, 'cli')) !== realpathSync(PACKAGE)) return null
+    return (await repo.text(['rev-parse', 'HEAD'])).trim()
+  } catch {
+    return null
+  }
 }
 
 async function repoRoot(cwd: string): Promise<string> {
