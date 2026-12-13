@@ -288,6 +288,18 @@ it('[ADD-1] with names', () => {
     expect(block(text, 'P-1')).toEqual(['P-1: Parsing a line', '  totals', "    parse('a: 1').total toBe 1"])
   })
 
+  it('[VIEW-2] shows a const used inside a call in an assertion as what it is set to', () => {
+    const text = parseView({
+      'test/parse.test.ts': parseTest(`it('[P-1] from input', () => {
+  const input = 'a: 1'
+  const other = 'b: 2'
+  expect(parse(input).name).toBe(parse(other).name.slice(0, 0) + 'a')
+})
+`),
+    })
+    expect(block(text, 'P-1')).toEqual(['P-1: Parsing a line', '  from input', "    parse('a: 1').name toBe parse('b: 2').name.slice(0, 0) + 'a'"])
+  })
+
   it('[VIEW-2] shows the matcher alone when it has no arguments, and keeps every modifier', () => {
     const text = addView({
       'test/add.test.ts': addTest(`it('[ADD-1] finds nothing', async () => {
@@ -327,6 +339,34 @@ it('[ADD-1] through helpers', () => {
 `),
     })
     expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  through helpers', '    add(a, b) toBe sum', '    add(b, a) toBe add(a, b)'])
+  })
+
+  it('[VIEW-2] counts helpers set to a const, as arrow functions or function expressions', () => {
+    const text = addView({
+      'test/add.test.ts': addTest(`const checkSum = (a: number, b: number, sum: number) => {
+  expect(add(a, b)).toBe(sum)
+  checkOrder(a, b)
+}
+
+const checkOrder = function (a: number, b: number) {
+  expect(add(b, a)).toBe(add(a, b))
+}
+
+const short = (n: number) => expect(add(n, 0)).toBe(n)
+
+it('[ADD-1] through const helpers', () => {
+  checkSum(2, 3, 5)
+  short(7)
+})
+`),
+    })
+    expect(block(text, 'ADD-1')).toEqual([
+      'ADD-1: Adding two numbers',
+      '  through const helpers',
+      '    add(a, b) toBe sum',
+      '    add(b, a) toBe add(a, b)',
+      '    add(n, 0) toBe n',
+    ])
   })
 
   it('[VIEW-2] counts an assertion anywhere inside the test, such as in a callback', () => {
@@ -415,6 +455,26 @@ describe('tests with a table', () => {
     expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  adds %i and %i', '    case [1, 2, 3]', '    case [2, 2, 4]', '    add(a, b) toBe sum'])
   })
 
+  it('[VIEW-3] shows every case of a long table', () => {
+    const text = addView({
+      'test/add.test.ts': addTest(`it.each([[1, 1, 2], [2, 2, 4], [3, 3, 6], [4, 4, 8], [5, 5, 10], [6, 6, 12]])('[ADD-1] doubles %i', (a, b, sum) => {
+  expect(add(a, b)).toBe(sum)
+})
+`),
+    })
+    expect(block(text, 'ADD-1')).toEqual([
+      'ADD-1: Adding two numbers',
+      '  doubles %i',
+      '    case [1, 1, 2]',
+      '    case [2, 2, 4]',
+      '    case [3, 3, 6]',
+      '    case [4, 4, 8]',
+      '    case [5, 5, 10]',
+      '    case [6, 6, 12]',
+      '    add(a, b) toBe sum',
+    ])
+  })
+
   it('[VIEW-3] shows a test.each table of objects written over several lines, one case per element', () => {
     const text = addView({
       'test/add.test.ts': addTest(`describe('[ADD-1] tables', () => {
@@ -448,6 +508,45 @@ describe('flags', () => {
     })
     expect(block(text, 'ADD-2')).toEqual(['ADD-2: Adding later', '  ⚠ No test names this criterion.'])
     expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  adds', '    add(1, 2) toBe 3'])
+  })
+
+  it('[FLAG-1] counts no skipped or to-do test, and no tag outside a test name, as naming a criterion', () => {
+    const text = addView({
+      'test/add.test.ts': addTest(`// [ADD-2] is covered by the skipped tests below
+it('[ADD-1] adds', () => {
+  expect(add(1, 2)).toBe(3)
+})
+
+it.skip('[ADD-2] adds later, skipped', async () => {
+  await expect(addLater(1, 2)).resolves.toBe(3)
+})
+
+test.todo('[ADD-2] adds later, to do')
+
+describe.skip('[ADD-2] skipped group', () => {
+  it('adds later in a group', async () => {
+    await expect(addLater(2, 2)).resolves.toBe(4)
+  })
+})
+
+it('[ADD-1] mentions ADD-2', () => {
+  const note = '[ADD-2]'
+  expect(add(0, 0)).toBe(0)
+  expect(note).toBe('[ADD-2]')
+})
+`),
+    })
+    expect(block(text, 'ADD-2')).toEqual(['ADD-2: Adding later', '  ⚠ No test names this criterion.'])
+    expect(block(text, 'ADD-1')).toEqual([
+      'ADD-1: Adding two numbers',
+      '  adds',
+      '    add(1, 2) toBe 3',
+      '  mentions ADD-2',
+      '    add(0, 0) toBe 0',
+      "    '[ADD-2]' toBe '[ADD-2]'",
+    ])
+    expect(text).not.toContain('skipped')
+    expect(text).not.toContain('to do')
   })
 
   const weak: [string, string][] = [
@@ -589,6 +688,60 @@ describe('results no test checks', () => {
     })
     expect(results(text)).toBeNull()
     expect(text).not.toContain('⚠')
+  })
+
+  it('[FLAG-3] counts every property checked by toEqual or toStrictEqual on a const set to the result', () => {
+    const text = parseView({
+      'test/parse.test.ts': parseTest(`it('[P-1] whole through names', async () => {
+  const r = parse('a: 1')
+  expect(r).toEqual({ name: 'a', total: 1, warnings: [] })
+  const loaded = await load('x')
+  expect(loaded).toStrictEqual({ name: 'x', total: 0, warnings: [] })
+})
+`),
+    })
+    expect(results(text)).toBeNull()
+  })
+
+  it('[FLAG-3] looks at results of arrow functions and of methods declared in the project', () => {
+    const text = view(
+      {
+        'src/shapes.ts': `export interface Shape {
+  width: number
+  height: number
+  label: string
+}
+
+export const measure = (text: string): Shape => {
+  ${STUB}
+}
+
+export class Reader {
+  read(text: string): Shape {
+    ${STUB}
+  }
+}
+
+export const tools = {
+  scan(text: string): Shape {
+    ${STUB}
+  },
+}
+`,
+        'test/shapes.test.ts': `import { expect, it } from 'vitest'
+import { Reader, measure, tools } from '../src/shapes.js'
+
+it('[P-1] shapes', () => {
+  expect(measure('a').width).toBe(1)
+  const reader = new Reader()
+  expect(reader.read('a').height).toBe(2)
+  expect(tools.scan('a').label).toBe('a')
+})
+`,
+      },
+      { criteria: PARSE_CRITERIA },
+    )
+    expect(results(text)).toEqual(['  ⚠ measure(): height, label', '  ⚠ read(): width, label', '  ⚠ scan(): width, height'])
   })
 
   it('[FLAG-3] counts the keys of toMatchObject and the property of toHaveProperty', () => {
