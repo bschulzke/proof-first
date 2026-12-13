@@ -65,15 +65,17 @@ would use, as `git var GIT_EDITOR` names it (`GIT_EDITOR`, then
 an editor command with arguments such as `code --wait` works. The editor
 gets proof-first's own standard input, output and error, so a terminal
 editor like `vim` works. It opens a new file whose name ends in `.md`,
-outside the working tree. The file starts with an empty line, then this
-line, and under it a short note:
+outside the working tree. The file starts with an empty line, then these
+two notes:
 
 ```
-# ------------------------ >8 ------------------------
+<!-- proof-first: write the spec anywhere in this file, then save and quit. -->
+<!-- proof-first: these two notes are left out. An empty spec cancels. -->
 ```
 
-The spec is everything above that line, as written, so Markdown headings
-stay in it. That line and everything under it are left out. A spec that's
+The spec is everything else in the file, as written, so Markdown headings
+stay in it and text typed above, between or under the notes all counts.
+Only lines that are exactly one of the notes are left out. A spec that's
 empty or holds only whitespace cancels the loop. If the editor exits with a
 code other than 0, the loop stops with exit 2, naming the editor, and
 changes nothing. When the loop ends the file is removed, except when the

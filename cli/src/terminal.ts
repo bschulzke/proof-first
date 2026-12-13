@@ -67,6 +67,13 @@ function child(question: string, choices: string[], initial: number): void {
   const menuRows = () => choices.reduce((sum, c) => sum + rows(`> ${c}`), 0)
   const finish = () => {
     const picked = state.done === 'pick' ? choices[state.index] : 'cancelled'
+    // Hand the terminal back as it was: on Windows the console's input mode
+    // is shared, and node doesn't restore it on exit, so the editor would
+    // start in raw mode.
+    if (process.stdin.isTTY) {
+      process.stdin.setRawMode(false)
+      process.stdin.pause()
+    }
     if (process.stdin.isTTY) out(`\x1b[${rows(question) + menuRows()}A\r\x1b[0J`)
     out(`${question} \x1b[36m${picked}\x1b[0m\n\x1b[?25h`)
     if (state.done === 'pick') process.stdout.write(String(state.index), () => process.exit(0))

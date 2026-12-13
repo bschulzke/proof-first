@@ -13,7 +13,10 @@ import { fakeClaude, fakeDeps } from './helpers/claude.js'
 import { CRITERIA, repoState } from './helpers/fixture.js'
 import { fakeTerminal, filesIn, loopProject, specFile, tempDir } from './helpers/loop.js'
 
-const SCISSORS = '# ------------------------ >8 ------------------------'
+const NOTES = [
+  '<!-- proof-first: write the spec anywhere in this file, then save and quit. -->',
+  '<!-- proof-first: these two notes are left out. An empty spec cancels. -->',
+]
 const TYPED = 'Add two numbers.\n\n# Negatives\n\nadd(-2, -3) is -5, and $HOME stays as written.\n'
 
 // Git reads these, so the developer's own settings mustn't leak into the tests.
@@ -253,7 +256,7 @@ describe('a working tree with changes, from the command line', () => {
 })
 
 describe('the spec in the editor', () => {
-  it("[EDIT-1] opens core.editor on a new .md file outside the working tree, starting with an empty line, then the scissors line and a note", async () => {
+  it('[EDIT-1] opens core.editor on a new .md file outside the working tree, holding an empty line and the two notes', async () => {
     fakeClaude()
     const editor = fakeEditor()
     const p = project(editor)
@@ -263,12 +266,7 @@ describe('the spec in the editor', () => {
     const { file, before } = calls[0]!
     expect(file).toMatch(/\.md$/)
     expect(relative(p.dir, file).startsWith('..')).toBe(true)
-    expect(before.startsWith('\n')).toBe(true)
-    const lines = before.split('\n')
-    const at = lines.indexOf(SCISSORS)
-    expect(at).toBeGreaterThan(0)
-    expect(lines.slice(0, at).every((l) => l.trim() === '')).toBe(true)
-    expect(lines.slice(at + 1).join('\n').trim()).not.toBe('')
+    expect(before).toBe(`\n${NOTES.join('\n')}\n`)
   })
 
   it('[EDIT-1] GIT_EDITOR wins over core.editor', async () => {
@@ -353,7 +351,7 @@ describe('the spec in the editor', () => {
     expect(editor.calls()[0]!.stdio).toEqual([0, 1, 2].map(identity))
   })
 
-  it('[EDIT-1] the spec is the text above the scissors line, as written, headings included', async () => {
+  it('[EDIT-1] the spec is the text written, as written, headings included, without the notes', async () => {
     const claude = fakeClaude()
     const editor = fakeEditor({ type: TYPED })
     const p = project(editor)
@@ -361,33 +359,44 @@ describe('the spec in the editor', () => {
     expect(ran.code).toBe(0)
     const prompt = testWriterPrompt(claude)
     expect(prompt).toContain(TYPED.trimEnd())
-    expect(prompt).not.toContain('>8')
+    expect(prompt).not.toContain('<!-- proof-first')
   })
 
-  it('[EDIT-1] the scissors line and everything under it are left out, whatever is written there', async () => {
+  it('[EDIT-1] text typed between or under the notes counts too', async () => {
     const claude = fakeClaude()
-    const editor = fakeEditor({ replace: `Spec line K2P.\n${SCISSORS}\nUnder the line Z9Q.\n` })
+    const editor = fakeEditor({ replace: `\n${NOTES[0]}\nBetween them K2P.\n${NOTES[1]}\nUnder them Z9Q.\n` })
     const p = project(editor)
     const ran = await cli(p.dir, fakeTerminal().terminal)
     expect(ran.code).toBe(0)
     const prompt = testWriterPrompt(claude)
-    expect(prompt).toContain('Spec line K2P.')
-    expect(prompt).not.toContain('Z9Q')
-    expect(prompt).not.toContain('>8')
+    expect(prompt).toContain('Between them K2P.')
+    expect(prompt).toContain('Under them Z9Q.')
+    expect(prompt).not.toContain('<!-- proof-first')
   })
 
-  it('[EDIT-1] only the scissors line cuts the spec, not ">8" in the spec\'s own text', async () => {
+  it('[EDIT-1] the notes are left out with Windows line endings too', async () => {
     const claude = fakeClaude()
-    const editor = fakeEditor({ replace: `Passwords need >8 characters, Q3T.\nMore after it, G6H.\n${SCISSORS}\nnote\n` })
+    const editor = fakeEditor({ replace: `Spec line R8W.\r\n${NOTES[0]}\r\n${NOTES[1]}\r\n` })
+    const p = project(editor)
+    const ran = await cli(p.dir, fakeTerminal().terminal)
+    expect(ran.code).toBe(0)
+    const prompt = testWriterPrompt(claude)
+    expect(prompt).toContain('Spec line R8W.')
+    expect(prompt).not.toContain('<!-- proof-first')
+  })
+
+  it('[EDIT-1] only lines that are exactly a note are left out', async () => {
+    const claude = fakeClaude()
+    const editor = fakeEditor({ replace: `Passwords need >8 characters, Q3T.\nQuote: ${NOTES[0]} G6H.\n${NOTES[1]}\n` })
     const p = project(editor)
     const ran = await cli(p.dir, fakeTerminal().terminal)
     expect(ran.code).toBe(0)
     const prompt = testWriterPrompt(claude)
     expect(prompt).toContain('Passwords need >8 characters, Q3T.')
-    expect(prompt).toContain('More after it, G6H.')
+    expect(prompt).toContain('G6H.')
   })
 
-  it('[EDIT-1] without the scissors line, the whole file is the spec', async () => {
+  it('[EDIT-1] without the notes, the whole file is the spec', async () => {
     const claude = fakeClaude()
     const editor = fakeEditor({ replace: '# Adding\n\nAll of this W4R stays.\n' })
     const p = project(editor)
@@ -398,7 +407,7 @@ describe('the spec in the editor', () => {
 
   it.each([
     ['left as it opened', undefined],
-    ['holding only whitespace above the line', `  \n\t\n${SCISSORS}\nnote\n`],
+    ['holding only whitespace besides the notes', `  \n\t\n${NOTES[0]}\n \n${NOTES[1]}\n`],
     ['emptied', ''],
   ])('[EDIT-1] a spec %s cancels the loop', async (_how, replace) => {
     const claude = fakeClaude()
