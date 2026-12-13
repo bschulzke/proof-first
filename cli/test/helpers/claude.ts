@@ -29,6 +29,8 @@ export interface Ask {
   input: Record<string, unknown>
   title?: string
   decisionReason?: string
+  /** What Claude Code suggests always allowing. */
+  suggestions?: unknown[]
 }
 
 export interface FakeOptions {
@@ -90,6 +92,7 @@ export function fakeClaude(options: FakeOptions = {}): Fake {
         toolUseID: `tool-${call.answers.length}`,
         ...(ask.title ? { title: ask.title } : {}),
         ...(ask.decisionReason ? { decisionReason: ask.decisionReason } : {}),
+        ...(ask.suggestions ? { suggestions: ask.suggestions } : {}),
       } as Parameters<NonNullable<Options['canUseTool']>>[2])
       call.answers.push(answer as PermissionResult)
     }
