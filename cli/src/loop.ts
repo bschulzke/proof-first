@@ -15,7 +15,8 @@ import { CONFIG_FILE, ConfigError, matches, parseConfig } from './config.js'
 import { Repo, cleanEnv, run } from './git.js'
 import { checkRed } from './red.js'
 import { checkTrace } from './trace.js'
-import { PERMISSION_MODES, type AgentAdapter, type Finding, type PermissionMode, type ProofConfig, type Role, type Session, type SessionEnd } from './types.js'
+import { testView } from './view.js'
+import { PERMISSION_MODES, type AgentAdapter, type Criterion, type Finding, type PermissionMode, type ProofConfig, type Role, type Session, type SessionEnd } from './types.js'
 
 export interface LoopOptions extends Io {
   /** The spec file, relative to cwd or absolute. Without it, the spec comes from the editor (EDIT-1). */
@@ -48,6 +49,8 @@ export async function runLoop(options: LoopOptions): Promise<number> {
   let edited: string | null = null
   let written = false
   let code = 2
+  // BUSY-1: the spinner, from when the loop has the spec until it ends.
+  let stopBusy: (() => void) | undefined
   try {
     const mode = options.permissionMode ?? 'acceptEdits'
     if (!PERMISSION_MODES.includes(mode)) throw new Stop(`Unknown permission mode "${mode}". Use one of: ${PERMISSION_MODES.join(', ')}.`)
@@ -74,6 +77,7 @@ export async function runLoop(options: LoopOptions): Promise<number> {
       spec = await editSpec(edited, options.cwd, root)
       written = true
     }
+    stopBusy = options.terminal?.busy()
 
     work = await realpath(await mkdtemp(join(tmpdir(), 'proof-first-loop-')))
     const snapshots = await Snapshots.create(join(work, 'snapshots'), root)
@@ -121,6 +125,7 @@ export async function runLoop(options: LoopOptions): Promise<number> {
     else options.stderr(`proof-first: the loop stopped on an unexpected error: ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`)
     return code
   } finally {
+    stopBusy?.()
     // ROLE-2: no session folder is left behind.
     if (work) await rm(work, { recursive: true, force: true })
     // EDIT-1: a written spec is kept when the loop stops on an error, so it isn't lost.
@@ -379,8 +384,21 @@ async function summarize(input: SummaryInput): Promise<{ text: string; findings:
   }
   if (findings.length > 0) lines.push('Findings:', ...findings.map((f) => `[${f.rule}] ${f.message}`), '')
 
+  // VIEW-1: what the tests check, read from a copy of the working tree's files. Its flags aren't findings.
+  lines.push(...(await viewOf(repo, config, last, 'criteria' in atLast ? atLast.criteria : [])).trimEnd().split('\n'), '')
+
   lines.push('To approve, read the criteria and tests, then commit them with:', approveCommand(await hashWithRules(repo.dir, last, start)))
   return { text: lines.join('\n') + '\n', findings: findings.length }
+}
+
+async function viewOf(repo: Repo, config: ProofConfig, commit: string, criteria: Criterion[]): Promise<string> {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'proof-first-view-')))
+  try {
+    await repo.copy(commit, dir)
+    return testView(dir, config, criteria)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 }
 
 /** STOP-1, CLI-3: the command that approves the protected files as they are, and what it needs. */
