@@ -86,8 +86,9 @@ proof-first runs in a terminal when both its standard input and its
 standard error are terminals. A question is written to standard error and
 the answer read from standard input, up to the end of the line, without the
 line ending. Input that ends before a line is complete counts as no answer.
-Once a question is answered, proof-first stops reading standard input, so
-the editor gets the terminal.
+proof-first never reads past the end of the answer's line, and once a
+question is answered nothing is left reading standard input, on any
+platform, so the editor gets every key typed in it.
 
 ## ROLE-1: Each role's instructions ship with proof-first
 
