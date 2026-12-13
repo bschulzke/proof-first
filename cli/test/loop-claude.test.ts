@@ -160,14 +160,15 @@ describe('the live view', () => {
 describe('permission requests', () => {
   const ask = { tool: 'Bash', input: { command: 'npm install left-pad-G4H' }, title: 'Claude wants to run npm install left-pad-G4H' }
 
-  it.each(['y', 'Y', 'yes', 'YES'])('[ASK-1] "%s" allows the request', async (answer) => {
+  it('[ASK-1] picking Allow allows the request', async () => {
+    const answer = 'Allow'
     const fake = fakeClaude({ asks: [ask] })
     const t = fakeTerminal(answer)
     await adapter(fake, t.terminal).agent.run(session('test-writer'))
     expect(fake.calls()[0]!.answers).toEqual([expect.objectContaining({ behavior: 'allow' })])
   })
 
-  it.each([['n'], [''], ['sure'], [null]])('[ASK-1] %j refuses it and tells the session the developer said no', async (answer) => {
+  it.each([['Deny'], [''], [null]])('[ASK-1] %j (Deny, Enter on the first highlight, or cancelling) refuses it and tells the session the developer said no', async (answer) => {
     const fake = fakeClaude({ asks: [ask] })
     const t = fakeTerminal(answer)
     await adapter(fake, t.terminal).agent.run(session('test-writer'))
@@ -176,7 +177,7 @@ describe('permission requests', () => {
     expect(given?.behavior === 'deny' && given.message).toMatch(/developer said no/i)
   })
 
-  it('[ASK-1] shows the request with the role and asks Allow? [y/N]', async () => {
+  it('[ASK-1] shows the request with the role and offers Allow and Deny, with Deny highlighted at first', async () => {
     const fake = fakeClaude({ asks: [{ ...ask, decisionReason: 'Not in the allowed tools N2B' }] })
     const t = fakeTerminal('n')
     const a = adapter(fake, t.terminal)
@@ -185,8 +186,10 @@ describe('permission requests', () => {
     expect(shown.length).toBeGreaterThan(0)
     expect(shown.every((l) => l.startsWith('[cheater]'))).toBe(true)
     expect(a.stderr()).toContain('Not in the allowed tools N2B')
-    expect(t.asked).toHaveLength(1)
-    expect(t.asked[0]).toMatch(/^\[cheater\].*Allow\? \[y\/N\] $/)
+    expect(t.menus).toHaveLength(1)
+    expect(t.menus[0]!.question).toMatch(/^\[cheater\].*Allow\?/)
+    expect(t.menus[0]!.choices).toEqual(['Allow', 'Deny'])
+    expect(t.menus[0]!.initial).toBe(1)
   })
 
   it('[ASK-1] names the tool and what it would do when Claude Code gives no title', async () => {
@@ -202,11 +205,11 @@ describe('permission requests', () => {
     const order: string[] = []
     let release: (() => void) | undefined
     const terminal: Terminal = {
-      async ask(question) {
+      async choose(question) {
         order.push(`start ${question}`)
         await new Promise<void>((r) => (release === undefined ? (release = r) : r()))
         order.push('end')
-        return 'n'
+        return 1
       },
     }
     const a = adapter(fake, terminal)

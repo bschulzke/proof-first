@@ -30,8 +30,7 @@ export function claudeCode(io: Io, query: QueryFn = sdkQuery): AgentAdapter {
         const turn = asking.then(async () => {
           say(`${what}${detail && !what.includes(detail) ? `: ${detail}` : ''}`)
           if (ask.decisionReason) say(`  (${ask.decisionReason})`)
-          const answer = await terminal.ask(`[${session.role}] Allow? [y/N] `)
-          return /^y(es)?$/i.test(answer?.trim() ?? '')
+          return (await terminal.choose(`[${session.role}] Allow?`, ['Allow', 'Deny'], 1)) === 0
         })
         asking = turn.catch(() => undefined)
         return (await turn) ? { behavior: 'allow' } : deny('The developer said no.')

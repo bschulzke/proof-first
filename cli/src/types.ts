@@ -130,10 +130,11 @@ export interface Io {
 /** The developer's terminal (TERM-1). */
 export interface Terminal {
   /**
-   * Writes the question to standard error and resolves to the line the
-   * developer types, without its line ending, or null when input ends first.
+   * Shows the question with its choices, the highlight starting on initial,
+   * and resolves to the index of the choice picked, or null when the
+   * developer cancels or input ends.
    */
-  ask(question: string): Promise<string | null>
+  choose(question: string, choices: string[], initial: number): Promise<number | null>
 }
 
 /** The parts of the running process that proof-first's Io comes from (TERM-1). */

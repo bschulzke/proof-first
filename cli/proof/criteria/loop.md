@@ -50,9 +50,9 @@ there at the start stay as they were unless a session changed them.
 When the working tree at the start has changes git would show (changed,
 staged, deleted or new files it doesn't ignore), apart from the spec file,
 the loop names those files, warns that the sessions will change the working
-tree alongside them, and asks whether to go on. `y` or `yes`, in any case,
-goes on. Any other answer, an empty one, or input that ends cancels the
-loop. Without a terminal it's refused, saying the working tree has changes
+tree alongside them, and asks whether to go on, with the choices `Go on`
+and `Cancel` and `Cancel` highlighted at first. `Go on` goes on. `Cancel`,
+or cancelling the question (TERM-1), cancels the loop. Without a terminal it's refused, saying the working tree has changes
 that aren't committed. A working tree with no changes asks nothing. The
 question comes after the refusals in LOOP-1 and PERM-1 and before the
 editor opens.
@@ -83,12 +83,16 @@ and the loop prints its path, so the spec isn't lost.
 ## TERM-1: The terminal is the one proof-first runs in
 
 proof-first runs in a terminal when both its standard input and its
-standard error are terminals. A question is written to standard error and
-the answer read from standard input, up to the end of the line, without the
-line ending. Input that ends before a line is complete counts as no answer.
-proof-first never reads past the end of the answer's line, and once a
-question is answered nothing is left reading standard input, on any
-platform, so the editor gets every key typed in it.
+standard error are terminals. A question shows its choices as a menu on
+standard error, with the highlighted choice marked. Up and down (or left,
+right, `k`, `j` and Tab) move the highlight round the choices, and Enter
+picks the highlighted one. A number picks that choice, `y` the first and `n`
+the last. Esc or Ctrl+D cancels the question, and so does input ending.
+Ctrl+C stops proof-first, as it does at any other time. Once picked, the
+menu shrinks to the question and the choice. proof-first never reads past
+the key that picked, and once a question is answered nothing is left
+reading standard input, on any platform, so the editor gets every key typed
+in it.
 
 ## ROLE-1: Each role's instructions ship with proof-first
 
@@ -200,9 +204,10 @@ subagents isn't shown.
 
 When Claude Code asks permission for a tool use the session's mode doesn't
 allow, proof-first shows the request on standard error, starting with the
-role in brackets, and asks `Allow? [y/N]` in the terminal. `y` or `yes`, in
-any case, allows it; anything else, or input ending, refuses it, and the
-session is told the developer said no. Requests from sessions running at
+role in brackets, and asks `Allow?` in the terminal, with the choices
+`Allow` and `Deny` and `Deny` highlighted at first. `Allow` allows it;
+`Deny`, or cancelling the question (TERM-1), refuses it, and the session is
+told the developer said no. Requests from sessions running at
 the same time are asked one at a time. With no terminal, every request is
 refused without asking, and the session is told no one is at the terminal.
 

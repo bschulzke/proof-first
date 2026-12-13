@@ -174,16 +174,38 @@ export function filesAt(fixture: Fixture, ref: string): Record<string, string> {
   return files
 }
 
-/** A terminal that gives these answers in turn, then reports that input ended. */
-export function fakeTerminal(...answers: (string | null)[]): { terminal: Terminal; asked: string[] } {
+/** One menu shown in the fake terminal. */
+export interface Asked {
+  question: string
+  choices: string[]
+  initial: number
+}
+
+/**
+ * A terminal that gives these answers in turn, then reports that input ended.
+ * An answer is a choice's label, "y" for the first choice, "n" for the last,
+ * "" for the one highlighted at first, or null for cancelling.
+ */
+export function fakeTerminal(...answers: (string | null)[]): { terminal: Terminal; asked: string[]; menus: Asked[] } {
   const asked: string[] = []
+  const menus: Asked[] = []
   const left = [...answers]
   return {
     asked,
+    menus,
     terminal: {
-      async ask(question) {
+      async choose(question, choices, initial) {
         asked.push(question)
-        return left.length > 0 ? left.shift()! : null
+        menus.push({ question, choices, initial })
+        if (left.length === 0) return null
+        const answer = left.shift()!
+        if (answer === null) return null
+        if (answer === '') return initial
+        if (answer === 'y') return 0
+        if (answer === 'n') return choices.length - 1
+        const at = choices.findIndex((c) => c.toLowerCase() === answer.toLowerCase())
+        if (at === -1) throw new Error(`No choice "${answer}" in ${JSON.stringify(choices)}`)
+        return at
       },
     },
   }

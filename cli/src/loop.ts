@@ -263,8 +263,7 @@ async function confirmChanges(root: string, specInTree: string | null, options: 
     throw new Stop(`The working tree has changes that aren't committed:\n${list}\nCommit or stash them first, or run proof-first in a terminal to go on with them.`)
   }
   options.stderr(`proof-first: the working tree has changes that aren't committed:\n${list}\nThe sessions will change the working tree alongside them.\n`)
-  const answer = await options.terminal.ask('Go on? [y/N] ')
-  if (answer === null || !/^y(es)?$/i.test(answer.trim())) throw new Stop('Cancelled.')
+  if ((await options.terminal.choose('Go on?', ['Go on', 'Cancel'], 1)) !== 0) throw new Stop('Cancelled.')
 }
 
 /** EDIT-1: opens git's editor on a new file and resolves to the spec written above the scissors line. */
