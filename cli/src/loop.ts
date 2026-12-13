@@ -273,10 +273,6 @@ async function confirmChanges(root: string, specInTree: string | null, options: 
 async function editSpec(file: string, cwd: string, root: string): Promise<string> {
   const editor = await gitEditor(root)
   await writeFile(file, EDITOR_FILE)
-  // On Windows, a terminal editor draws through a pseudo console that keeps
-  // its own copy of the screen, and the two can disagree about where the top
-  // is. Starting from a cleared screen puts both at the top-left.
-  if (process.platform === 'win32' && process.stderr.isTTY) process.stderr.write('\x1b[H\x1b[2J')
   // Run the way git runs it, so an editor command with arguments works.
   const result = await new Promise<string>((done) => {
     const child = spawn('sh', ['-c', `${editor} "$@"`, editor, file], { cwd, env: cleanEnv(), stdio: 'inherit' })
