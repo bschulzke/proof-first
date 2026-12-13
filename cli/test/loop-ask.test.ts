@@ -202,6 +202,7 @@ describe('a working tree with changes, from the command line', () => {
         editorCallsWhenAsked = editor.calls().length
         return 0
       },
+      busy: () => () => {},
     })
     expect(ran.code).toBe(0)
     expect(asked).toHaveLength(1)

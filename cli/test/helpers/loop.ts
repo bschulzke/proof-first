@@ -174,11 +174,19 @@ export function filesAt(fixture: Fixture, ref: string): Record<string, string> {
   return files
 }
 
+/** The fake terminal's spinner: each start and stop, in order, and whether one is running now. */
+export interface Spinner {
+  events: { kind: 'start' | 'stop'; at: number }[]
+  on: () => boolean
+}
+
 /** One menu shown in the fake terminal. */
 export interface Asked {
   question: string
   choices: string[]
   initial: number
+  /** Whether the spinner was running when it was asked. */
+  spinner: boolean
 }
 
 /**
@@ -186,17 +194,28 @@ export interface Asked {
  * An answer is a choice's label, "y" for the first choice, "n" for the last,
  * "" for the one highlighted at first, or null for cancelling.
  */
-export function fakeTerminal(...answers: (string | null)[]): { terminal: Terminal; asked: string[]; menus: Asked[] } {
+export function fakeTerminal(...answers: (string | null)[]): { terminal: Terminal; asked: string[]; menus: Asked[]; spinner: Spinner } {
   const asked: string[] = []
   const menus: Asked[] = []
   const left = [...answers]
+  const spinner: Spinner = { events: [], on: () => spinner.events.filter((e) => e.kind === 'start').length - spinner.events.filter((e) => e.kind === 'stop').length > 0 }
   return {
     asked,
     menus,
+    spinner,
     terminal: {
+      busy() {
+        spinner.events.push({ kind: 'start', at: Date.now() })
+        let stopped = false
+        return () => {
+          if (stopped) return
+          stopped = true
+          spinner.events.push({ kind: 'stop', at: Date.now() })
+        }
+      },
       async choose(question, choices, initial) {
         asked.push(question)
-        menus.push({ question, choices, initial })
+        menus.push({ question, choices, initial, spinner: spinner.on() })
         if (left.length === 0) return null
         const answer = left.shift()!
         if (answer === null) return null

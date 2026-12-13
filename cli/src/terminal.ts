@@ -19,7 +19,12 @@ export function processIo(proc: ProcessStreams, choose: Chooser = (q, c, i) => m
 }
 
 function terminal(choose: Chooser): Terminal {
-  return { choose }
+  return {
+    choose,
+    busy() {
+      throw new Error('proof-first: not implemented')
+    },
+  }
 }
 
 /** Where the highlight is, and whether a choice was made. */
