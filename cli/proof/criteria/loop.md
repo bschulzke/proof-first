@@ -205,9 +205,16 @@ subagents isn't shown.
 When Claude Code asks permission for a tool use the session's mode doesn't
 allow, proof-first shows the request on standard error, starting with the
 role in brackets, and asks `Allow?` in the terminal, with the choices
-`Allow` and `Deny` and `Deny` highlighted at first. `Allow` allows it;
-`Deny`, or cancelling the question (TERM-1), refuses it, and the session is
-told the developer said no. Requests from sessions running at
+`Allow`, `Always allow <what> for the rest of this run` when Claude Code
+suggests a rule or folder that would stop it asking again, and `Deny`, with
+`Deny` highlighted at first. `<what>` names each rule exactly as Claude Code
+writes it, such as `Bash(npm test:*)`, and each folder as `access to
+<folder>`. `Allow` allows this one use. `Always allow` allows it and every
+later use the rules and folders cover, in this session and every later
+session of the run, and never writes them to a settings file. `Deny`, or
+cancelling the question (TERM-1), refuses it, and the session is told the
+developer said no. Suggestions to deny, or to change the mode, are not
+offered. Requests from sessions running at
 the same time are asked one at a time. With no terminal, every request is
 refused without asking, and the session is told no one is at the terminal.
 

@@ -62,9 +62,12 @@ function child(question: string, choices: string[], initial: number): void {
   const fs = require('node:fs') as typeof import('node:fs')
   const out = (text: string) => fs.writeSync(2, text)
   let state: MenuState = { index: initial, count: choices.length }
+  // A long choice wraps, so the menu can take more lines than it has choices.
+  const rows = (text: string) => Math.max(1, Math.ceil(text.length / (process.stderr.columns || 80)))
+  const menuRows = () => choices.reduce((sum, c) => sum + rows(`> ${c}`), 0)
   const finish = () => {
     const picked = state.done === 'pick' ? choices[state.index] : 'cancelled'
-    if (process.stdin.isTTY) out(`\x1b[${choices.length + 1}A\r\x1b[0J`)
+    if (process.stdin.isTTY) out(`\x1b[${rows(question) + menuRows()}A\r\x1b[0J`)
     out(`${question} \x1b[36m${picked}\x1b[0m\n\x1b[?25h`)
     if (state.done === 'pick') process.stdout.write(String(state.index), () => process.exit(0))
     else process.exit(state.done === 'interrupt' ? 130 : 3)
@@ -95,8 +98,8 @@ function child(question: string, choices: string[], initial: number): void {
     }
   }
   const draw = (again: boolean) => {
-    if (again) out(`\x1b[${choices.length}A`)
-    out(choices.map((c, i) => `\r\x1b[2K${i === state.index ? `\x1b[36m> ${c}\x1b[0m` : `  ${c}`}\n`).join(''))
+    if (again) out(`\x1b[${menuRows()}A\r\x1b[0J`)
+    out(choices.map((c, i) => `\r${i === state.index ? `\x1b[36m> ${c}\x1b[0m` : `  ${c}`}\n`).join(''))
   }
   out(`\x1b[?25l${question}\n`)
   draw(false)

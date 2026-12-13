@@ -192,6 +192,58 @@ describe('permission requests', () => {
     expect(t.menus[0]!.initial).toBe(1)
   })
 
+  const vitestRule = { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npx vitest run:*' }], behavior: 'allow', destination: 'localSettings' }
+  const always = { ...ask, suggestions: [vitestRule, { type: 'addDirectories', directories: ['/tmp/cheat-logs-L2V'], destination: 'projectSettings' }] }
+
+  it('[ASK-1] offers Always allow, naming each rule and folder exactly, with Deny highlighted at first', async () => {
+    const fake = fakeClaude({ asks: [always] })
+    const t = fakeTerminal('Deny')
+    await adapter(fake, t.terminal).agent.run(session('cheater'))
+    expect(t.menus[0]!.choices).toEqual(['Allow', 'Always allow Bash(npx vitest run:*), access to /tmp/cheat-logs-L2V for the rest of this run', 'Deny'])
+    expect(t.menus[0]!.initial).toBe(2)
+  })
+
+  it('[ASK-1] Always allow allows it and applies the rules to this session only, never to a settings file', async () => {
+    const fake = fakeClaude({ asks: [always] })
+    await adapter(fake, fakeTerminal('Always allow Bash(npx vitest run:*), access to /tmp/cheat-logs-L2V for the rest of this run').terminal).agent.run(session('cheater'))
+    const [given] = fake.calls()[0]!.answers
+    expect(given?.behavior).toBe('allow')
+    const updates = given?.behavior === 'allow' ? given.updatedPermissions ?? [] : []
+    expect(updates).toHaveLength(2)
+    for (const u of updates) expect(u.destination).toBe('session')
+    expect(updates[0]).toMatchObject({ type: 'addRules', behavior: 'allow', rules: [{ toolName: 'Bash', ruleContent: 'npx vitest run:*' }] })
+  })
+
+  it('[ASK-1] what was always allowed is allowed in every later session of the run', async () => {
+    const fake = fakeClaude({ asks: [always] })
+    const a = adapter(fake, fakeTerminal('Always allow Bash(npx vitest run:*), access to /tmp/cheat-logs-L2V for the rest of this run', 'Deny').terminal)
+    await a.agent.run(session('test-writer'))
+    await a.agent.run(session('cheater'))
+    const later = fake.calls()[1]!.options
+    expect(later.allowedTools).toContain('Bash(npx vitest run:*)')
+    expect(later.additionalDirectories).toContain('/tmp/cheat-logs-L2V')
+    expect(fake.calls()[0]!.options.allowedTools).not.toContain('Bash(npx vitest run:*)')
+  })
+
+  it('[ASK-1] plain Allow allows this use only', async () => {
+    const fake = fakeClaude({ asks: [always] })
+    const a = adapter(fake, fakeTerminal('Allow', 'Deny').terminal)
+    await a.agent.run(session('test-writer'))
+    await a.agent.run(session('cheater'))
+    const [given] = fake.calls()[0]!.answers
+    expect(given?.behavior === 'allow' && given.updatedPermissions).toBeFalsy()
+    expect(fake.calls()[1]!.options.allowedTools).not.toContain('Bash(npx vitest run:*)')
+  })
+
+  it("[ASK-1] doesn't offer suggestions to deny or to change the mode", async () => {
+    const fake = fakeClaude({
+      asks: [{ ...ask, suggestions: [{ type: 'setMode', mode: 'bypassPermissions', destination: 'session' }, { ...vitestRule, behavior: 'deny' }] }],
+    })
+    const t = fakeTerminal('Deny')
+    await adapter(fake, t.terminal).agent.run(session('cheater'))
+    expect(t.menus[0]!.choices).toEqual(['Allow', 'Deny'])
+  })
+
   it('[ASK-1] names the tool and what it would do when Claude Code gives no title', async () => {
     const fake = fakeClaude({ asks: [{ tool: 'Write', input: { file_path: '/etc/Q1D.conf', content: 'x' } }] })
     const a = adapter(fake, fakeTerminal('n').terminal)
