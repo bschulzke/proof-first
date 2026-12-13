@@ -17,15 +17,18 @@ Words used below:
   aren't shown.
 - **Test:** one call of `it`, `test`, `it.only` or `test.only`, or of
   `it.each(...)` or `test.each(...)`, in a test file, inside any number of
-  `describe` calls.
+  `describe` calls. Skipped and to-do tests, like `it.skip`, `test.todo`
+  and any test inside `describe.skip`, aren't tests: they aren't shown and
+  name no criterion.
 - **Test's name:** the names of the `describe` calls around it and its own,
   joined with ` > `, with criterion tags like `[ADD-1]` taken out and the
   spaces around them tidied. A test names the criteria tagged anywhere in
-  those names.
+  those names, and only those: a tag in a comment or elsewhere names none.
 - **Assertion:** one `expect(...)` or `expect.soft(...)` chain that ends in
   a matcher call, like `expect(add(2, 3)).toBe(5)`, made in the test itself
   or in a function declared in the same file that the test calls, directly
-  or through other such functions.
+  or through other such functions. A function declared with `function` and
+  one set to a `const`, like `const check = () => { … }`, both count.
 - **Flag:** a line starting with `⚠ ` after its indent, for something the
   developer should look at before approving.
 
@@ -57,7 +60,8 @@ An assertion is shown as the value checked, then `not`, `resolves` or
 `rejects` where the chain has them, then the matcher, then its arguments
 separated by `, `, all separated by spaces. Each piece is as written in the
 file, with every run of whitespace made one space. A name declared with
-`const` in the test and used in an assertion is shown as what it's set to.
+`const` in the test and used anywhere in an assertion, even inside a call,
+is shown as what it's set to.
 So this test:
 
 ```ts
@@ -86,7 +90,8 @@ ADD-1: Adding two numbers
 
 A test written as `it.each(table)` or `test.each(table)`, where the table is
 an array written in the call, is shown once, with its name as written, and
-under it, before its assertions, one line per element of the array:
+under it, before its assertions, one line for every element of the array,
+however many there are:
 `case ` and the element as written, indented four spaces. So
 `it.each([[1, 2, 3], [2, 2, 4]])('[ADD-1] adds %i and %i', …)` shows
 `adds %i and %i`, then `    case [1, 2, 3]` and `    case [2, 2, 4]`.
@@ -115,7 +120,8 @@ The view reads the test files with TypeScript's type checker, using the
 `tsconfig.json` nearest above each test file inside the project, or, with
 none, settings under which JavaScript files are read too and `./add.js`
 finds `add.ts`. When an assertion checks the result of a call to a function
-declared in the project's own files, not in `node_modules` or TypeScript's
+or method declared in the project's own files, however it's declared (with
+`function`, as an arrow function set to a `const`, or in a class or object), not in `node_modules` or TypeScript's
 own libraries, the view looks at the properties of the call's type, after
 awaiting a promise, that are declared in the project's own files and that
 aren't methods or functions.
@@ -127,7 +133,8 @@ property of a result of that function by name: `expect(r.total)`,
 `const { total } = parse(…)`, where `r` is the call itself or a `const` set
 to it, with or without `await`. An assertion that checks the whole result
 with `toEqual`, `toStrictEqual` or `toBe`, with or without `resolves`,
-checks every property. Any other matcher on the whole result checks none.
+checks every property, whether it names the call itself or a `const` set
+to it. Any other matcher on the whole result checks none.
 
 When some properties of a function's results are never checked, the view
 ends with `Results no test checks:`, then, for each such function in order

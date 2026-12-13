@@ -112,21 +112,24 @@ const hasSpinner = (text: string) => SPIN.some((c) => text.includes(c))
 /** A process whose standard error is a terminal, with everything written to stdout and stderr kept in order. */
 function term(options: { choose?: (question: string, choices: string[], initial: number) => Promise<number | null> } = {}) {
   let log = ''
-  const writable = (isTTY: boolean) => ({
+  let stdoutLog = ''
+  const writable = (isTTY: boolean, own?: (text: string) => void) => ({
     isTTY,
     columns: 80,
     rows: 24,
     write(chunk: unknown, ...rest: unknown[]) {
-      log += typeof chunk === 'string' ? chunk : Buffer.from(chunk as Uint8Array).toString('utf8')
+      const text = typeof chunk === 'string' ? chunk : Buffer.from(chunk as Uint8Array).toString('utf8')
+      log += text
+      own?.(text)
       const done = rest.find((r) => typeof r === 'function') as (() => void) | undefined
       done?.()
       return true
     },
   })
   const stdin = Object.assign(new PassThrough(), { isTTY: true })
-  const proc = { cwd: () => '/projects/spin-S1', stdin, stdout: writable(false), stderr: writable(true) } as unknown as ProcessStreams
+  const proc = { cwd: () => '/projects/spin-S1', stdin, stdout: writable(false, (text) => (stdoutLog += text)), stderr: writable(true) } as unknown as ProcessStreams
   const io = options.choose ? processIo(proc, options.choose) : processIo(proc)
-  return { io, log: () => log, screen: () => screen(log) }
+  return { io, log: () => log, stdoutLog: () => stdoutLog, screen: () => screen(log) }
 }
 
 /** The spinner character at the start of the given line, or "" when there's none. */
@@ -248,16 +251,48 @@ describe('the spinner', () => {
     stop()
   })
 
-  it('[BUSY-1] is erased when stopped, shows the cursor, and draws nothing more', () => {
+  it('[BUSY-1] draws only on standard error, so standard output gets just what is written to it', () => {
+    const t = term()
+    const stop = t.io.terminal!.busy()
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(1500)
+      t.io.stdout(`summary line ${i}\n`)
+      t.io.stderr(`progress line ${i}\n`)
+    }
+    vi.advanceTimersByTime(1500)
+    expect(hasSpinner(t.log())).toBe(true)
+    stop()
+    expect(t.stdoutLog()).toBe([0, 1, 2, 3, 4].map((i) => `summary line ${i}\n`).join(''))
+  })
+
+  it('[BUSY-1] waits while the last output does not end its line, and leaves that text as it is', () => {
+    const t = term()
+    t.io.stderr('first line\n')
+    const stop = t.io.terminal!.busy()
+    t.io.stderr('[test-writer] thinking')
+    vi.advanceTimersByTime(3000)
+    expect(t.screen().lines.filter((l) => l !== '')).toEqual(['first line', '[test-writer] thinking'])
+    expect(hasSpinner(t.log())).toBe(false)
+    t.io.stderr(' done\n')
+    vi.advanceTimersByTime(1500)
+    const s = t.screen()
+    expect(s.lines.slice(0, 2)).toEqual(['first line', '[test-writer] thinking done'])
+    expect(SPIN).toContain(spinnerAt(s, 2))
+    stop()
+    expect(t.screen().lines.filter((l) => l !== '')).toEqual(['first line', '[test-writer] thinking done'])
+  })
+
+  it('[BUSY-1] never hides the cursor; is erased when stopped and draws nothing more', () => {
     const t = term()
     t.io.stderr('done soon\n')
     const stop = t.io.terminal!.busy()
     vi.advanceTimersByTime(1500)
     expect(SPIN).toContain(spinnerAt(t.screen(), 1))
+    expect(t.log()).not.toContain('\x1b[?25l')
     stop()
     const s = t.screen()
     expect(hasSpinner(s.lines.join('\n'))).toBe(false)
-    expect(s.cursorHidden).toBe(false)
+    expect(t.log()).not.toContain('\x1b[?25l')
     expect(s.row).toBe(1)
     expect(s.col).toBe(0)
     const after = t.log()

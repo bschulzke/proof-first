@@ -243,8 +243,9 @@ least every quarter of a second. It never garbles other output: before
 anything is written to standard output or standard error, the spinner's
 line is erased and the cursor put back at its start, so no spinner
 character is left on screen and the text starts at the start of a line.
-If the spinner hides the cursor, the cursor shows again whenever the
-spinner is erased.
+While the last output doesn't end its line, the spinner waits until a
+write does. The spinner doesn't hide the cursor, so a stopped proof-first
+never leaves it hidden.
 It doesn't show while a question is open, nor before or while the editor
 runs, and it's erased when the loop ends, however it ends. Without a
 terminal there's no spinner.
