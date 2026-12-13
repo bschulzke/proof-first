@@ -1,9 +1,12 @@
 // The Io proof-first builds from its process, and the terminal in it.
 // Fake streams stand in for the process's. Written from proof/criteria/loop.md.
 
+import { closeSync, openSync, readSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, expect, it } from 'vitest'
-import { processIo } from '../src/terminal.js'
+import { processIo, readLine } from '../src/terminal.js'
+import { tempDir } from './helpers/loop.js'
 
 function stream(isTTY: boolean): PassThrough & { isTTY: boolean } {
   return Object.assign(new PassThrough(), { isTTY })
@@ -47,82 +50,93 @@ describe('the process Io', () => {
   })
 })
 
+/** A terminal on lines given in turn; null stands for input ending. */
+function lines(...given: (string | null)[]) {
+  const left = [...given]
+  let reads = 0
+  return { read: async () => (reads++, left.length > 0 ? left.shift()! : null), reads: () => reads }
+}
+
 describe('the terminal', () => {
-  it('[TERM-1] writes the question to stderr, not stdout, and resolves to the line typed, without its line ending', async () => {
+  it('[TERM-1] writes the question to stderr, not stdout, and resolves to the line typed', async () => {
     const p = proc()
-    const answer = processIo(p.process).terminal!.ask('Branch name for the K8L spec: ')
+    const answer = processIo(p.process, lines('add-numbers').read).terminal!.ask('Branch name for the K8L spec: ')
+    await expect(answer).resolves.toBe('add-numbers')
     await settle()
     expect(p.written.stderr).toContain('Branch name for the K8L spec: ')
     expect(p.written.stdout).toBe('')
-    p.stdin.write('add-numbers\n')
-    await expect(answer).resolves.toBe('add-numbers')
   })
 
   it('[TERM-1] drops a Windows line ending too', async () => {
-    const p = proc()
-    const answer = processIo(p.process).terminal!.ask('Branch? ')
-    p.stdin.write('add-numbers\r\n')
-    await expect(answer).resolves.toBe('add-numbers')
-  })
-
-  it('[TERM-1] resolves to an empty answer for an empty line', async () => {
-    const p = proc()
-    const answer = processIo(p.process).terminal!.ask('Branch? ')
-    p.stdin.write('\n')
-    await expect(answer).resolves.toBe('')
-  })
-
-  it('[TERM-1] resolves to no answer when input ends first', async () => {
-    const p = proc()
-    const answer = processIo(p.process).terminal!.ask('Branch? ')
-    p.stdin.end()
-    await expect(answer).resolves.toBeNull()
-  })
-
-  it('[TERM-1] a line that ends partway, with no line ending, is no answer', async () => {
-    const p = proc()
-    const answer = processIo(p.process).terminal!.ask('Branch? ')
-    p.stdin.write('add')
-    await settle()
-    p.stdin.end()
-    await expect(answer).resolves.toBeNull()
-  })
-
-  it('[TERM-1] reads up to the end of a line that arrives in pieces', async () => {
-    const p = proc()
-    const answer = processIo(p.process).terminal!.ask('Branch? ')
-    p.stdin.write('add-')
-    await settle()
-    p.stdin.write('num')
-    await settle()
-    p.stdin.write('bers\n')
+    const answer = processIo(proc().process, lines('add-numbers\r').read).terminal!.ask('Branch? ')
     await expect(answer).resolves.toBe('add-numbers')
   })
 
   it('[TERM-1] asks again and reads the next line', async () => {
     const p = proc()
-    const terminal = processIo(p.process).terminal!
-    const first = terminal.ask('Branch? ')
-    p.stdin.write('bad..name\n')
-    await expect(first).resolves.toBe('bad..name')
-    const second = terminal.ask('Branch again? ')
+    const terminal = processIo(p.process, lines('bad..name', 'add-numbers').read).terminal!
+    await expect(terminal.ask('Branch? ')).resolves.toBe('bad..name')
+    await expect(terminal.ask('Branch again? ')).resolves.toBe('add-numbers')
     await settle()
     expect(p.written.stderr).toContain('Branch again? ')
-    p.stdin.write('add-numbers\n')
-    await expect(second).resolves.toBe('add-numbers')
   })
 
-  it('[TERM-1] stops reading stdin once a question is answered', async () => {
+  it('[TERM-1] once input has ended, later questions are no answer without reading again', async () => {
+    const reader = lines(null)
+    const terminal = processIo(proc().process, reader.read).terminal!
+    await expect(terminal.ask('Branch? ')).resolves.toBeNull()
+    await expect(terminal.ask('Branch again? ')).resolves.toBeNull()
+    expect(reader.reads()).toBe(1)
+  })
+
+  it("[TERM-1] never reads the process's stdin stream itself", async () => {
     const p = proc()
-    const answer = processIo(p.process).terminal!.ask('Branch? ')
-    p.stdin.write('add-numbers\n')
-    await answer
-    await settle()
+    await processIo(p.process, lines('y').read).terminal!.ask('Go on? ')
     expect(p.stdin.listenerCount('data')).toBe(0)
     expect(p.stdin.listenerCount('readable')).toBe(0)
     expect(p.stdin.readableFlowing).not.toBe(true)
-    p.stdin.write('typed in the editor\n')
-    await settle()
-    expect(p.stdin.read()?.toString('utf8')).toBe('typed in the editor\n')
+  })
+})
+
+describe('reading a line from standard input', () => {
+  /** Standard input from a file holding this text, and what is left of it after the read. */
+  async function readFrom(text: string) {
+    const file = join(tempDir(), 'stdin.txt')
+    writeFileSync(file, text)
+    const fd = openSync(file, 'r')
+    try {
+      const line = await readLine(fd)
+      const rest = Buffer.alloc(1024)
+      const n = readSync(fd, rest, 0, rest.length, null)
+      return { line, rest: rest.subarray(0, n).toString('utf8') }
+    } finally {
+      closeSync(fd)
+    }
+  }
+
+  it('[TERM-1] resolves to the line, without its line ending', async () => {
+    expect((await readFrom('add-numbers\n')).line).toBe('add-numbers')
+  })
+
+  it('[TERM-1] resolves to an empty answer for an empty line', async () => {
+    expect((await readFrom('\n')).line).toBe('')
+  })
+
+  it('[TERM-1] keeps accents and symbols', async () => {
+    expect((await readFrom('café ✓ $HOME\n')).line).toBe('café ✓ $HOME')
+  })
+
+  it('[TERM-1] resolves to no answer when input ends first', async () => {
+    expect((await readFrom('')).line).toBeNull()
+  })
+
+  it('[TERM-1] a line that ends partway, with no line ending, is no answer', async () => {
+    expect((await readFrom('add')).line).toBeNull()
+  })
+
+  it('[TERM-1] never reads past the end of the line, so what is typed next is left for the editor', async () => {
+    const read = await readFrom('y\ntyped in the editor\n')
+    expect(read.line).toBe('y')
+    expect(read.rest).toBe('typed in the editor\n')
   })
 })
