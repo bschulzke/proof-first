@@ -9,21 +9,102 @@ export type Chooser = (question: string, choices: string[], initial: number) => 
 
 /** The Io for this process: its folder, its output, and its terminal when stdin and stderr are both terminals. */
 export function processIo(proc: ProcessStreams, choose: Chooser = (q, c, i) => menu('inherit', q, c, i)): Io {
+  const spinner = proc.stdin.isTTY && proc.stderr.isTTY ? new Spinner((text) => void proc.stderr.write(text)) : null
   const io: Io = {
     cwd: proc.cwd(),
-    stdout: (text) => void proc.stdout.write(text),
-    stderr: (text) => void proc.stderr.write(text),
+    stdout: (text) => {
+      spinner?.before(text)
+      proc.stdout.write(text)
+    },
+    stderr: (text) => {
+      spinner?.before(text)
+      proc.stderr.write(text)
+    },
   }
-  if (proc.stdin.isTTY && proc.stderr.isTTY) io.terminal = terminal(choose)
+  if (spinner) io.terminal = terminal(choose, spinner)
   return io
 }
 
-function terminal(choose: Chooser): Terminal {
+function terminal(choose: Chooser, spinner: Spinner): Terminal {
   return {
-    choose,
-    busy() {
-      throw new Error('proof-first: not implemented')
+    async choose(question, choices, initial) {
+      spinner.pause()
+      try {
+        return await choose(question, choices, initial)
+      } finally {
+        spinner.resume()
+      }
     },
+    busy: () => spinner.start(),
+  }
+}
+
+const FRAMES = [...'⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏']
+const TICK_MS = 100
+/** Ticks of quiet before the spinner shows. */
+const QUIET_TICKS = 5
+
+/**
+ * BUSY-1: a spinner at the start of the line below the last output, on
+ * standard error. It's erased before anything is written, waits while the
+ * last output doesn't end its line, and never hides the cursor.
+ */
+class Spinner {
+  private timer: ReturnType<typeof setInterval> | null = null
+  private drawn = false
+  private lineOpen = false
+  private paused = 0
+  private quiet = 0
+  private frame = 0
+
+  constructor(private readonly write: (text: string) => void) {}
+
+  /** Starts spinning. Returns the function that stops it and erases it. */
+  start(): () => void {
+    if (this.timer) return () => {}
+    this.quiet = 0
+    const timer = setInterval(() => this.tick(), TICK_MS)
+    timer.unref?.()
+    this.timer = timer
+    return () => {
+      if (this.timer !== timer) return
+      clearInterval(timer)
+      this.timer = null
+      this.erase()
+    }
+  }
+
+  /** Called before text is written to standard output or standard error. */
+  before(text: string): void {
+    if (text === '') return
+    this.erase()
+    this.lineOpen = !text.endsWith('\n')
+    this.quiet = 0
+  }
+
+  /** No spinner while a question is open. */
+  pause(): void {
+    this.paused++
+    this.erase()
+  }
+
+  resume(): void {
+    this.paused--
+    this.quiet = 0
+  }
+
+  private tick(): void {
+    this.quiet++
+    if (this.paused > 0 || this.lineOpen || this.quiet < QUIET_TICKS) return
+    this.write(`\r${FRAMES[this.frame]}`)
+    this.frame = (this.frame + 1) % FRAMES.length
+    this.drawn = true
+  }
+
+  private erase(): void {
+    if (!this.drawn) return
+    this.write('\r\x1b[K')
+    this.drawn = false
   }
 }
 
