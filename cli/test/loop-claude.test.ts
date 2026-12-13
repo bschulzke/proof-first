@@ -263,6 +263,7 @@ describe('permission requests', () => {
         order.push('end')
         return 1
       },
+      busy: () => () => {},
     }
     const a = adapter(fake, terminal)
     const first = a.agent.run(session('test-writer'))

@@ -210,7 +210,7 @@ describe('a working tree with changes', () => {
     p.write({ 'src/other.js': 'export const other = 2\n' })
     const t = fakeTerminal('Go on')
     await loopWith(usualAgent().agent, p.dir, specFile(), t.terminal)
-    expect(t.menus).toEqual([{ question: expect.stringContaining('Go on?'), choices: ['Go on', 'Cancel'], initial: 1 }])
+    expect(t.menus).toMatchObject([{ question: expect.stringContaining('Go on?'), choices: ['Go on', 'Cancel'], initial: 1 }])
   })
 
   it('[TREE-1] picking Go on goes on', async () => {

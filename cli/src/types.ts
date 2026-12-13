@@ -135,6 +135,11 @@ export interface Terminal {
    * developer cancels or input ends.
    */
   choose(question: string, choices: string[], initial: number): Promise<number | null>
+  /**
+   * Starts the spinner that shows while proof-first works without printing
+   * (BUSY-1). Returns the function that stops it and erases it.
+   */
+  busy(): () => void
 }
 
 /** The parts of the running process that proof-first's Io comes from (TERM-1). */

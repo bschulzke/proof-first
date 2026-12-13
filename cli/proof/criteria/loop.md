@@ -172,6 +172,7 @@ prints:
   test paths;
 - each finding of the RED, TRACE and JUNIT criteria for the working tree's
   files;
+- what the tests check, as VIEW-1 says;
 - the command that approves them, on a line of its own:
   `git commit -S --trailer "Proof-Approved: <hash>"`, with the approval
   hash of the protected files as they are in the working tree, judged by
@@ -231,3 +232,19 @@ settings at the start, allowed, so by default a session can edit files and
 run the tests, and asks the developer for anything else (ASK-1). Any other mode is refused with
 exit 2, naming it, before anything is asked or a session starts. The help
 lists the option.
+
+## BUSY-1: A spinner shows while proof-first works quietly
+
+In a terminal (TERM-1), from when the loop has the spec until it ends,
+whenever nothing has been written for a moment, at most a second, a
+spinner shows on standard error, on the line below the last output: one of
+`⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` at the start of the line, the next one in that order at
+least every quarter of a second. It never garbles other output: before
+anything is written to standard output or standard error, the spinner's
+line is erased and the cursor put back at its start, so no spinner
+character is left on screen and the text starts at the start of a line.
+If the spinner hides the cursor, the cursor shows again whenever the
+spinner is erased.
+It doesn't show while a question is open, nor before or while the editor
+runs, and it's erased when the loop ends, however it ends. Without a
+terminal there's no spinner.
