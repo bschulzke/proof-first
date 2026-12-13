@@ -205,22 +205,27 @@ describe('a working tree with changes', () => {
     expect(fake.roles()[0]).toBe('test-writer')
   })
 
-  it.each(['y', 'yes', 'Y', 'YES', 'Yes'])('[TREE-1] %j goes on', async (answer) => {
+  it('[TREE-1] offers Go on and Cancel, with Cancel highlighted at first', async () => {
+    const p = loopProject()
+    p.write({ 'src/other.js': 'export const other = 2\n' })
+    const t = fakeTerminal('Go on')
+    await loopWith(usualAgent().agent, p.dir, specFile(), t.terminal)
+    expect(t.menus).toEqual([{ question: expect.stringContaining('Go on?'), choices: ['Go on', 'Cancel'], initial: 1 }])
+  })
+
+  it('[TREE-1] picking Go on goes on', async () => {
     const p = loopProject()
     p.write({ 'src/other.js': 'export const other = 2\n' })
     const fake = usualAgent()
-    const ran = await loopWith(fake.agent, p.dir, specFile(), fakeTerminal(answer).terminal)
+    const ran = await loopWith(fake.agent, p.dir, specFile(), fakeTerminal('Go on').terminal)
     expect(ran.code).toBe(0)
     expect(fake.roles()).toEqual(['test-writer', 'cheater', 'test-writer'])
   })
 
   it.each([
-    ['n', 'n'],
-    ['no', 'no'],
-    ['an empty answer', ''],
-    ['another answer', 'sure'],
-    ['an answer that only starts with y', 'yeah'],
-    ['input that ends', null],
+    ['picking Cancel', 'Cancel'],
+    ['Enter on the first highlight', ''],
+    ['cancelling the menu or input ending', null],
   ])('[TREE-1] %s cancels the loop and changes nothing', async (_what, answer) => {
     const p = loopProject()
     p.write({ 'src/other.js': 'export const other = 2\n' })

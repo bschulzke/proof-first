@@ -4,70 +4,126 @@
 import { spawn } from 'node:child_process'
 import type { Io, ProcessStreams, Terminal } from './types.js'
 
-/** Reads one line of the developer's answer, without its line ending, or null when input ends first. */
-export type LineReader = () => Promise<string | null>
+/** Shows a menu and resolves to the index picked, or null when cancelled or input ends. */
+export type Chooser = (question: string, choices: string[], initial: number) => Promise<number | null>
 
 /** The Io for this process: its folder, its output, and its terminal when stdin and stderr are both terminals. */
-export function processIo(proc: ProcessStreams, read: LineReader = () => readLine('inherit')): Io {
+export function processIo(proc: ProcessStreams, choose: Chooser = (q, c, i) => menu('inherit', q, c, i)): Io {
   const io: Io = {
     cwd: proc.cwd(),
     stdout: (text) => void proc.stdout.write(text),
     stderr: (text) => void proc.stderr.write(text),
   }
-  if (proc.stdin.isTTY && proc.stderr.isTTY) io.terminal = terminal(proc, read)
+  if (proc.stdin.isTTY && proc.stderr.isTTY) io.terminal = terminal(choose)
   return io
 }
 
-function terminal(proc: ProcessStreams, read: LineReader): Terminal {
-  let ended = false
-  return {
-    async ask(question) {
-      proc.stderr.write(question)
-      if (ended) return null
-      const line = await read()
-      if (line === null) ended = true
-      return line === null ? null : line.replace(/\r$/, '')
-    },
-  }
+function terminal(choose: Chooser): Terminal {
+  return { choose }
 }
 
-// Reads a byte at a time, so it never takes anything typed after the line,
-// and exits once it has the line, so nothing is left reading the terminal.
-const READER = `
-const fs = require('node:fs')
-const byte = Buffer.alloc(1)
-const line = []
-const pause = new Int32Array(new SharedArrayBuffer(4))
-for (;;) {
-  let n
-  try {
-    n = fs.readSync(0, byte, 0, 1, null)
-  } catch (error) {
-    if (error.code === 'EAGAIN') { Atomics.wait(pause, 0, 0, 20); continue }
-    if (error.code === 'EOF') n = 0
-    else throw error
-  }
-  if (n === 0) process.exit(3)
-  if (byte[0] === 0x0a) break
-  line.push(byte[0])
+/** Where the highlight is, and whether a choice was made. */
+export interface MenuState {
+  index: number
+  count: number
+  done?: 'pick' | 'cancel' | 'interrupt'
 }
-process.stdout.write(Buffer.from(line), () => process.exit(0))
-`
 
 /**
- * Reads one line from standard input in a short-lived child process, so
- * proof-first itself never reads the terminal. On Windows a read that
- * proof-first stopped could still take keys meant for the editor.
+ * The menu's keys, applied in order until a choice is made: up and down
+ * (or left, right, k, j, Tab) move the highlight round the choices, Enter
+ * picks the highlighted one, a number picks that choice, y picks the first
+ * and n the last, Esc or Ctrl+D cancels, and Ctrl+C interrupts proof-first,
+ * as it does anywhere else. Other keys do nothing.
  */
-export function readLine(input: 'inherit' | number): Promise<string | null> {
+export function press(state: MenuState, input: string): MenuState {
+  let { index } = state
+  const count = state.count
+  for (let at = 0; at < input.length; ) {
+    let key = input[at]!
+    if (key === '\x1b' && (input[at + 1] === '[' || input[at + 1] === 'O') && at + 2 < input.length) key = input.slice(at, at + 3)
+    at += key.length
+    if (['\x1b[A', '\x1bOA', '\x1b[D', '\x1bOD', 'k'].includes(key)) index = (index + count - 1) % count
+    else if (['\x1b[B', '\x1bOB', '\x1b[C', '\x1bOC', 'j', '\t'].includes(key)) index = (index + 1) % count
+    else if (key === '\r' || key === '\n') return { index, count, done: 'pick' }
+    else if (key === '\x03') return { index, count, done: 'interrupt' }
+    else if (key === '\x04' || key === '\x1b') return { index, count, done: 'cancel' }
+    else if (key === 'y' || key === 'Y') return { index: 0, count, done: 'pick' }
+    else if (key === 'n' || key === 'N') return { index: count - 1, count, done: 'pick' }
+    else if (key >= '1' && key <= '9' && Number(key) <= count) return { index: Number(key) - 1, count, done: 'pick' }
+  }
+  return { index, count }
+}
+
+// Runs in a short-lived child process, so proof-first itself never reads the
+// terminal: on Windows a read it had stopped could still take keys meant for
+// the editor. It draws the menu on stderr and prints the index picked.
+function child(question: string, choices: string[], initial: number): void {
+  const fs = require('node:fs') as typeof import('node:fs')
+  const out = (text: string) => fs.writeSync(2, text)
+  let state: MenuState = { index: initial, count: choices.length }
+  const finish = () => {
+    const picked = state.done === 'pick' ? choices[state.index] : 'cancelled'
+    if (process.stdin.isTTY) out(`\x1b[${choices.length + 1}A\r\x1b[0J`)
+    out(`${question} \x1b[36m${picked}\x1b[0m\n\x1b[?25h`)
+    if (state.done === 'pick') process.stdout.write(String(state.index), () => process.exit(0))
+    else process.exit(state.done === 'interrupt' ? 130 : 3)
+  }
+  if (!process.stdin.isTTY) {
+    // Not a terminal: read up to the end of a line, a byte at a time, and never past it.
+    const byte = Buffer.alloc(1)
+    const next = (): string => {
+      let n: number
+      try {
+        n = fs.readSync(0, byte, 0, 1, null)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EOF') n = 0
+        else throw error
+      }
+      if (n === 0) process.exit(3)
+      return byte.toString('latin1')
+    }
+    for (;;) {
+      let key = next()
+      // An arrow key comes as Esc and two more bytes.
+      if (key === '\x1b') {
+        key += next()
+        if (key === '\x1b[' || key === '\x1bO') key += next()
+      }
+      state = press(state, key)
+      if (state.done) return finish()
+    }
+  }
+  const draw = (again: boolean) => {
+    if (again) out(`\x1b[${choices.length}A`)
+    out(choices.map((c, i) => `\r\x1b[2K${i === state.index ? `\x1b[36m> ${c}\x1b[0m` : `  ${c}`}\n`).join(''))
+  }
+  out(`\x1b[?25l${question}\n`)
+  draw(false)
+  process.stdin.setRawMode(true)
+  process.stdin.on('data', (chunk: Buffer) => {
+    state = press(state, chunk.toString('utf8'))
+    if (state.done) return finish()
+    draw(true)
+  })
+}
+
+/** Shows the menu in a child process reading from input. Resolves to the index picked, or null when cancelled or input ends. */
+export function menu(input: 'inherit' | number, question: string, choices: string[], initial: number): Promise<number | null> {
+  const script = `${press.toString()}\n${child.toString()}\nchild(${JSON.stringify(question)}, ${JSON.stringify(choices)}, ${initial})\n`
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['-e', READER], { stdio: [input, 'pipe', 'inherit'] })
+    const proc = spawn(process.execPath, ['-e', script], { stdio: [input, 'pipe', 'inherit'] })
     const out: Buffer[] = []
-    child.stdout!.on('data', (chunk: Buffer) => out.push(chunk))
-    child.on('error', reject)
-    child.on('close', (code) => {
-      if (code === 0) resolve(Buffer.concat(out).toString('utf8'))
+    proc.stdout!.on('data', (chunk: Buffer) => out.push(chunk))
+    proc.on('error', reject)
+    proc.on('close', (code) => {
+      if (code === 0) resolve(Number(Buffer.concat(out).toString('utf8')))
       else if (code === 3) resolve(null)
+      else if (code === 130) {
+        // Ctrl+C in the menu stops proof-first, as it would at any other time.
+        process.kill(process.pid, 'SIGINT')
+        resolve(null)
+      }
       else reject(new Error(`Couldn't read the answer from the terminal (exit ${code}).`))
     })
   })

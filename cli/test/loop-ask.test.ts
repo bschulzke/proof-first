@@ -194,10 +194,10 @@ describe('a working tree with changes, from the command line', () => {
     let editorCallsWhenAsked = -1
     const asked: string[] = []
     const ran = await cli(p.dir, {
-      async ask(question) {
+      async choose(question) {
         asked.push(question)
         editorCallsWhenAsked = editor.calls().length
-        return 'y'
+        return 0
       },
     })
     expect(ran.code).toBe(0)
