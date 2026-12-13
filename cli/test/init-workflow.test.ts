@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   BASE_SHA,
@@ -112,15 +114,26 @@ describe('the workflow', () => {
     }
   })
 
+  it('[CI-1] without --ref, pins the commit of the proof-first that is running', async () => {
+    const cli = fileURLToPath(new URL('..', import.meta.url))
+    const running = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: cli, encoding: 'utf8' }).trim()
+    const p = project()
+    const ran = await runInit(p.dir, '--test-command', 'node test/run.mjs', '--approver', pubFile())
+    expect(ran.code).toBe(0)
+    const found = pinned(readWorkflow(p.dir))
+    expect(found).toHaveLength(1)
+    expect(found[0]!.step.with?.ref).toBe(running)
+    expect(running).toMatch(/^[0-9a-f]{40}$/)
+  })
+
   it.each([
-    ['missing', null],
     ['a branch name', 'main'],
     ['a short SHA', REF.slice(0, 7)],
     ['in capitals', REF.toUpperCase()],
   ])('[CI-1] refuses a --ref that is %s, naming --ref', async (_, ref) => {
     const p = project()
     const before = snapshot(p.dir)
-    const ran = await runInit(p.dir, '--test-command', 'node test/run.mjs', '--approver', pubFile(), ...(ref === null ? [] : ['--ref', ref]))
+    const ran = await runInit(p.dir, '--test-command', 'node test/run.mjs', '--approver', pubFile(), '--ref', ref)
     expect(ran.code).toBe(2)
     expect(ran.stderr).toContain('--ref')
     expect(snapshot(p.dir)).toEqual(before)

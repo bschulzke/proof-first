@@ -9,9 +9,10 @@ export type { Io } from './types.js'
 import type { Io } from './types.js'
 
 const USAGE = `Usage:
-  proof-first init --ref <sha> [--test-command <command>] [--approver <key.pub>]
+  proof-first init [--test-command <command>] [--approver <key.pub>] [--ref <sha>]
                                                    Set this repository up to use proof-first, with CI running
-                                                   bschulzke/proof-first at commit <sha>
+                                                   bschulzke/proof-first at commit <sha> (by default, the
+                                                   commit of this proof-first)
   proof-first check --base <ref> [--head <ref>]   Run every check on the change from base to head (HEAD by default)
   proof-first hash [--base <ref>]                  Print the approval hash of the protected files committed at HEAD,
                                                    under the settings at <ref> (HEAD by default)
