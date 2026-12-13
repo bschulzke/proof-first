@@ -34,9 +34,12 @@ class Stop extends Error {}
 /** The role skills ship in the proof-first package, next to src/ and dist/ (ROLE-1). */
 const SKILLS = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills')
 
-/** Everything from this line down in the editor's file is left out of the spec (EDIT-1). */
-const SCISSORS = '# ------------------------ >8 ------------------------'
-const EDITOR_FILE = `\n${SCISSORS}\n# Write what you want built above the line. The line and everything under it are left out.\n# Leave the spec empty to cancel.\n`
+/** The notes in the editor's file. Only these exact lines are left out of the spec, wherever they are (EDIT-1). */
+const NOTES = [
+  '<!-- proof-first: write the spec anywhere in this file, then save and quit. -->',
+  '<!-- proof-first: these two notes are left out. An empty spec cancels. -->',
+]
+const EDITOR_FILE = `\n${NOTES.join('\n')}\n`
 
 /** Runs the loop. Resolves to the exit code. */
 export async function runLoop(options: LoopOptions): Promise<number> {
@@ -266,7 +269,7 @@ async function confirmChanges(root: string, specInTree: string | null, options: 
   if ((await options.terminal.choose('Go on?', ['Go on', 'Cancel'], 1)) !== 0) throw new Stop('Cancelled.')
 }
 
-/** EDIT-1: opens git's editor on a new file and resolves to the spec written above the scissors line. */
+/** EDIT-1: opens git's editor on a new file and resolves to everything written in it but the notes. */
 async function editSpec(file: string, cwd: string, root: string): Promise<string> {
   const editor = await gitEditor(root)
   await writeFile(file, EDITOR_FILE)
@@ -278,9 +281,11 @@ async function editSpec(file: string, cwd: string, root: string): Promise<string
   })
   if (result !== '') throw new Stop(`The editor (${editor}) ${result}, so there's no spec.`)
   const text = await readFile(file, 'utf8')
-  const lines = text.split('\n')
-  const at = lines.findIndex((line) => line.replace(/\r$/, '') === SCISSORS)
-  const spec = at === -1 ? text : lines.slice(0, at).map((line) => line + '\n').join('')
+  // Text typed on any line counts, so a spec typed under the notes isn't lost.
+  const spec = text
+    .split('\n')
+    .filter((line) => !NOTES.includes(line.replace(/\r$/, '')))
+    .join('\n')
   if (spec.trim() === '') throw new Stop('Cancelled: the spec is empty.')
   return spec
 }
