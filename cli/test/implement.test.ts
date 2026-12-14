@@ -28,6 +28,9 @@ function approved(options: { sign?: 'approver' | 'stranger' | false; hash?: stri
   return p
 }
 
+/** The implementer sessions among the calls; a reviewer may follow them (REV-1). */
+const implementers = (fake: ReturnType<typeof fakeClaude>) => fake.calls().filter((c) => c.role === 'implementer')
+
 /** What every refusal shares: exit 2, no session, and not mistaken for an unknown command. */
 function refused(ran: { code: number; stderr: string }, calls: number) {
   expect(ran.code).toBe(2)
@@ -40,7 +43,7 @@ describe('proof-first implement', () => {
     const p = approved()
     const fake = fakeClaude({ implementation: { 'src/add.js': IMPLEMENTATION } })
     const ran = await cli(p.dir, ['implement'])
-    expect(fake.calls()).toHaveLength(1)
+    expect(implementers(fake)).toHaveLength(1)
     expect(fake.calls()[0]!.role).toBe('implementer')
     expect(ran.code).toBe(0)
   })
@@ -50,7 +53,7 @@ describe('proof-first implement', () => {
     p.write({ 'README.md': '# Adding, changed\n', 'notes.txt': 'mine\n' })
     const fake = fakeClaude({ implementation: { 'src/add.js': IMPLEMENTATION } })
     const ran = await cli(p.dir, ['implement'])
-    expect(fake.calls()).toHaveLength(1)
+    expect(implementers(fake)).toHaveLength(1)
     expect(ran.code).toBe(0)
   })
 
@@ -139,7 +142,7 @@ describe('proof-first implement', () => {
     const p = approved()
     const fake = fakeClaude({ implementation: { 'src/add.js': IMPLEMENTATION } })
     await cli(p.dir, ['implement', '--permission-mode', 'manual'])
-    expect(fake.calls()).toHaveLength(1)
+    expect(implementers(fake)).toHaveLength(1)
     expect(fake.calls()[0]!.options.permissionMode).toBe('default')
   })
 
@@ -147,7 +150,7 @@ describe('proof-first implement', () => {
     const p = approved()
     const fake = fakeClaude({ implementation: { 'src/add.js': IMPLEMENTATION } })
     await cli(p.dir, ['implement'])
-    expect(fake.calls()).toHaveLength(1)
+    expect(implementers(fake)).toHaveLength(1)
     expect(fake.calls()[0]!.options.permissionMode).toBe('acceptEdits')
   })
 
@@ -159,7 +162,7 @@ describe('proof-first implement', () => {
     expect(ran.stderr).toContain(args[args.length - 1] === 'reckless' ? 'reckless' : args[0])
     // The same project, with no bad argument, starts the implementer.
     expect((await cli(p.dir, ['implement'])).code).toBe(0)
-    expect(fake.calls()).toHaveLength(1)
+    expect(implementers(fake)).toHaveLength(1)
   })
 
   it('[IMPL-1] shows the spinner in a terminal while it works, and stops it at the end', async () => {
@@ -181,7 +184,7 @@ describe('proof-first implement', () => {
     const p = approved()
     const fake = fakeClaude({ implementation: { 'src/add.js': IMPLEMENTATION } })
     await cli(join(p.dir, 'src'), ['implement'])
-    expect(fake.calls()).toHaveLength(1)
+    expect(implementers(fake)).toHaveLength(1)
     const call = fake.calls()[0]!
     expect(realpathSync(call.cwd)).toBe(realpathSync(p.dir))
     const skill = skillOrNull('implementer')
@@ -193,7 +196,7 @@ describe('proof-first implement', () => {
     const p = approved({ settings: settings({ protectedPaths: ['src/contract.js'] }) })
     const fake = fakeClaude({ implementation: { 'src/add.js': IMPLEMENTATION } })
     await cli(p.dir, ['implement'])
-    expect(fake.calls()).toHaveLength(1)
+    expect(implementers(fake)).toHaveLength(1)
     for (const part of ['proof/criteria/', 'test/', 'src/contract.js', 'node test/run.mjs']) expect(fake.calls()[0]!.prompt).toContain(part)
   })
 

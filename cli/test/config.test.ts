@@ -12,6 +12,7 @@ describe('settings', () => {
       protectedPaths: [],
       exemptPaths: [],
       approvers: [],
+      gates: [],
       mutation: null,
     })
   })
@@ -189,3 +190,26 @@ describe('protected files, more patterns', () => {
 function parseConfigSafe(raw: unknown) {
   return () => parseConfig(JSON.stringify(raw))
 }
+
+describe('gates in the settings', () => {
+  const withGates = (gates: unknown) => JSON.stringify({ tests: { command: 'npm test' }, gates })
+
+  it('[CFG-1][GATE-1] keeps the gates as given, in order', () => {
+    const gates = [
+      { name: 'typecheck', command: 'npm ci && npx tsc --noEmit' },
+      { name: 'audit', command: 'npm audit --audit-level=high' },
+    ]
+    expect(parseConfig(withGates(gates)).gates).toEqual(gates)
+  })
+
+  it.each([
+    ['a list', 'npm run lint'],
+    ['a gate with a command', [{ name: 'lint' }]],
+    ['a name that is not only spaces', [{ name: '   ', command: 'npm run lint' }]],
+    ['only a name and a command', [{ name: 'lint', command: 'npm run lint', optional: true }]],
+    ['different names', [{ name: 'lint', command: 'npm run lint' }, { name: 'audit', command: 'npm audit' }, { name: 'lint', command: 'npx eslint .' }]],
+  ])('[CFG-2] refuses gates that are not %s, naming gates', (_, gates) => {
+    expect(() => parseConfig(withGates(gates))).toThrow(ConfigError)
+    expect(() => parseConfig(withGates(gates))).toThrow(/gates/)
+  })
+})

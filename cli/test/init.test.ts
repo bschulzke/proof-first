@@ -150,6 +150,7 @@ describe('the settings file', () => {
       ],
       exemptPaths: ['**/*.md', '.github/workflows/proof-first.yml', 'docs/', 'proof-first.config.json'],
       approvers: [approverLine()],
+      gates: [{ name: 'secrets', command: 'npx --yes secretlint@14 "**/*"' }],
       mutation: null,
     })
   })
@@ -465,4 +466,56 @@ describe('existing files', () => {
     await expectRefused(p.dir, goodArgs(), '.github')
     expect(snapshot(outside)).toEqual({})
   })
+})
+
+describe('the gates init writes', () => {
+  const LOCK = { 'package-lock.json': JSON.stringify({ name: 'adding', lockfileVersion: 3, packages: {} }) + '\n' }
+  const TSCONFIG = { 'tsconfig.json': '{ "compilerOptions": { "strict": true } }\n' }
+  const pkg = (deps: Record<string, Record<string, string>>) => ({ 'package.json': JSON.stringify({ name: 'adding', type: 'module', ...deps }, null, 2) + '\n' })
+  const TYPECHECK = { name: 'typecheck', command: 'npm ci && npx tsc --noEmit' }
+  const LINT = { name: 'lint', command: 'npm ci && npx eslint .' }
+  const AUDIT = { name: 'audit', command: 'npm audit --audit-level=high' }
+  const SECRETS = { name: 'secrets', command: 'npx --yes secretlint@14 "**/*"' }
+
+  async function gatesFor(files: Record<string, string>, args: string[] = goodArgs()) {
+    const p = project(files)
+    p.commit('The project')
+    expect((await runInit(p.dir, ...args)).code).toBe(0)
+    return { gates: parseConfig(read(p.dir, SETTINGS)).gates, raw: JSON.parse(read(p.dir, SETTINGS)) as Record<string, unknown> }
+  }
+
+  it('[SET-6] a TypeScript project with ESLint and a lock file gets typecheck, lint, audit and secrets, in that order', async () => {
+    const { gates } = await gatesFor({ ...pkg({ devDependencies: { typescript: '^5.9.0', eslint: '^9.0.0' } }), ...LOCK, ...TSCONFIG })
+    expect(gates).toEqual([TYPECHECK, LINT, AUDIT, SECRETS])
+  })
+
+  it('[SET-6] typescript and eslint count in dependencies as well as devDependencies', async () => {
+    const { gates } = await gatesFor({ ...pkg({ dependencies: { typescript: '^5.9.0', eslint: '^9.0.0' } }), ...LOCK, ...TSCONFIG })
+    expect(gates).toEqual([TYPECHECK, LINT, AUDIT, SECRETS])
+  })
+
+  it('[SET-6] typescript and eslint named anywhere else in package.json count for nothing', async () => {
+    const elsewhere = pkg({
+      devDependencies: { '@typescript-eslint/parser': '^8.0.0', 'eslint-config-prettier': '^9.0.0' },
+      peerDependencies: { typescript: '>=5', eslint: '>=9' },
+    })
+    const { gates } = await gatesFor({ ...elsewhere, ...LOCK, ...TSCONFIG })
+    expect(gates).toEqual([AUDIT, SECRETS])
+  })
+
+  it('[SET-6] without a tsconfig.json at the root there is no typecheck gate', async () => {
+    const { gates } = await gatesFor({ ...pkg({ devDependencies: { typescript: '^5.9.0', eslint: '^9.0.0' } }), ...LOCK, 'web/tsconfig.json': '{}\n' })
+    expect(gates).toEqual([LINT, AUDIT, SECRETS])
+  })
+
+  it('[SET-6] without package-lock.json there are no npm gates, only secrets', async () => {
+    const { gates } = await gatesFor({ ...pkg({ devDependencies: { typescript: '^5.9.0', eslint: '^9.0.0' } }), ...TSCONFIG })
+    expect(gates).toEqual([SECRETS])
+  })
+
+  it('[SET-6] a project with no package.json gets the secrets gate, written in the settings file', async () => {
+    const { raw } = await gatesFor({})
+    expect(raw.gates).toEqual([SECRETS])
+  })
+
 })

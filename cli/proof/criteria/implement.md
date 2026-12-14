@@ -100,11 +100,11 @@ implementer session runs, in the working tree at its top folder, with the
 role `implementer` and its skill, `skills/implementer.md` in the
 proof-first package, as ROLE-1 says, and with the permission mode the loop
 or `implement` was given (PERM-1). Its task names the criteria folder,
-the test paths, the protected paths and the test command from the settings,
-and says to make the tests pass without changing the protected files, and
-to say in its report when a test or criterion looks wrong instead of
-changing it. The skill says the same. No test-writer or cheater session
-runs after it.
+the test paths, the protected paths the test command and each gate's name and
+command (GATE-1) from the settings, and says to make the tests and the
+gates pass without changing the protected files, and to say in its report
+when a test or criterion looks wrong instead of changing it. The skill says the same. No test-writer or cheater session
+runs after it; only the reviewer (REV-1) may.
 
 ## IMPL-3: After the implementer, the loop checks its work
 
@@ -117,6 +117,40 @@ put back, each test that fails, by name, then
 `Tests passing: <passed> of <total>`, and the implementer's report, if it
 wrote one. A test run that gives no results counts as failing, saying why.
 It exits 0
-when every test passes and no protected file was put back, and 1
-otherwise. It makes no commit and stages nothing: the implementer's work
+when every test passes, no protected file was put back, every gate passes
+(IMPL-4), and the review finds no security problem
+(REV-2), and 1 otherwise. It makes no commit and stages nothing: the implementer's work
 stays in the working tree for the developer.
+
+## IMPL-4: After the tests, the gates run too
+
+After the tests (IMPL-3), every gate in the settings committed at the
+approval runs as GATE-1 says, each on a fresh copy of the working tree's
+files, new files the implementer added included, tracked or not.
+proof-first prints each gate that fails, by name, with the last lines of
+its output. Every gate runs even when the tests or an earlier gate fail.
+
+## REV-1: A reviewer reads the change without changing anything
+
+When every test passes, no protected file was put back and every gate
+passes, one reviewer session runs; otherwise none does,
+because the work isn't done. It runs with the role `reviewer` and its
+skill, `skills/reviewer.md` in the proof-first package (ROLE-1), with the
+permission mode the loop or `implement` was given (PERM-1), in a folder
+outside the working tree holding a copy of the working tree's files. That
+folder is gone when proof-first ends, and nothing the reviewer does there
+reaches the working tree. Its task names the criteria folder and holds the
+change: the difference between the approval commit and the working tree,
+line by line, for every file that differs. It says to look for security
+and quality problems the criteria don't cover, and to report them without
+fixing them.
+
+## REV-2: The reviewer's security findings block
+
+The reviewer writes each finding in its report on a line of its own
+starting `- [security] ` or `- [quality] `. proof-first prints every such
+line. One `[security]` line makes it exit 1. `[quality]` lines are shown
+but change nothing. A reviewer that writes no report counts as a security
+finding: proof-first says the review didn't finish and exits 1. The
+reviewer's skill says to report in this form, and that it reviews and
+never fixes.
