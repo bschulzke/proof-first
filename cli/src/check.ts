@@ -6,7 +6,7 @@ import { approvalHash, approvalTrailer } from './approval.js'
 import { CONFIG_FILE, ConfigError, isExempt, isProtected, parseConfig } from './config.js'
 import { CriteriaError, parseCriteria } from './criteria.js'
 import { GitError, Repo, cleanEnv, run, type TreeEntry } from './git.js'
-import { checkGreen } from './green.js'
+import { checkGreen, checkStillRunning } from './green.js'
 import { JUnitError, parseJUnit } from './junit.js'
 import { checkMutation } from './mutation.js'
 import { checkRed } from './red.js'
@@ -136,6 +136,7 @@ async function check(options: CheckOptions): Promise<CheckReport> {
       if ('error' in criteria) findings.push(criteria.error)
       else findings.push(...checkTrace(criteria.criteria, headRun.results))
       findings.push(...checkGreen(headRun.results))
+      if (redResults) findings.push(...checkStillRunning(redResults, headRun.results))
     }
 
     if (!config.mutation) skip('mutation', "Mutation testing isn't set up in the settings")
