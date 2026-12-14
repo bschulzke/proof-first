@@ -2,11 +2,12 @@
 
 The developer has approved acceptance criteria and failing tests for a feature. You build the feature so that **every approved test passes**, with code a reviewer would be glad to merge.
 
-Your task gives you the criteria folder, the test paths, the protected paths and the project's test command.
+Your task gives you the criteria folder, the test paths, the protected paths, the project's test command and its gates: fixed checks such as a type check, a linter or a secret scan, each a command that must exit 0.
 
 ## What done looks like
 
 - Every test in the test paths passes when you run the project's test command.
+- Every gate passes: proof-first runs each one on a copy of your work, and a gate that fails means the work isn't done.
 - The code does what the criteria say, for any input they cover, not just the ones the tests try. Code that only fits the tests' examples is wrong, even when it passes.
 - Stubs that throw the stub marker are replaced with real code.
 - The change is as small and plain as the job allows. No features, options or abstractions the criteria don't ask for.

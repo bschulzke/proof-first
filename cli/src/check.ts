@@ -11,7 +11,7 @@ import { JUnitError, parseJUnit } from './junit.js'
 import { checkMutation } from './mutation.js'
 import { checkRed } from './red.js'
 import { checkTrace } from './trace.js'
-import type { CheckName, CheckReport, Criterion, Finding, ProofConfig, SourceFile, TestResult } from './types.js'
+import type { CheckName, CheckReport, Criterion, Finding, Gate, ProofConfig, SourceFile, TestResult } from './types.js'
 
 /** Thrown when the check can't run at all, such as a missing ref or unreadable settings. */
 export class CheckError extends Error {
@@ -121,6 +121,10 @@ async function check(options: CheckOptions): Promise<CheckReport> {
       }
     }
 
+    // GATE-1: every gate, whatever changed and whatever the other checks found.
+    if (config.gates.length === 0) skip('gates', 'No gates are set in the settings')
+    else findings.push(...(await runGates(repo, config.gates, head, join(work, 'gates'))))
+
     if (noAppCode) {
       if (!report.skipped.some((s) => s.check === 'red')) skip('red', noTests)
       skip('green', noTests)
@@ -149,6 +153,21 @@ async function check(options: CheckOptions): Promise<CheckReport> {
   } finally {
     await rm(work, { recursive: true, force: true })
   }
+}
+
+/** GATE-1: runs each gate in order on its own fresh copy of a commit. Resolves to a finding for each that fails. */
+export async function runGates(repo: Repo, gates: Gate[], commit: string, dir: string): Promise<Finding[]> {
+  const findings: Finding[] = []
+  for (const [i, gate] of gates.entries()) {
+    const copy = join(dir, `gate-${i + 1}`)
+    await mkdir(copy, { recursive: true })
+    await repo.copy(commit, copy)
+    const ran = await shell(gate.command, copy, cleanEnv())
+    if (ran.code === 0 && !ran.timedOut) continue
+    const how = ran.timedOut ? `was stopped after ${COMMAND_TIMEOUT_MS / 60000} minutes` : ran.code === null ? 'was killed' : `exited with code ${ran.code}`
+    findings.push({ rule: 'GATE-1', message: `The gate "${gate.name}" failed: it ${how}${tail(ran.output)}` })
+  }
+  return findings
 }
 
 /** Runs the tests on a copy of one commit, the way check runs them on an approved commit. */

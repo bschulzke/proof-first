@@ -71,6 +71,7 @@ export async function init(argv: string[], io: Io): Promise<number> {
         // SET-4: paths that aren't app code, so a change touching only these runs no tests.
         exemptPaths: ['docs/', '**/*.md', CONFIG_FILE, WORKFLOW_FILE],
         approvers: [approver],
+        gates: gates(root),
       }
       files.push([CONFIG_FILE, JSON.stringify(settings, null, 2) + '\n'])
     }
@@ -158,6 +159,27 @@ function insideRepo(root: string, path: string): void {
       throw new Refused(`${part} is a link to somewhere outside the repository`)
     }
   }
+}
+
+/** SET-6: typecheck, lint and audit for an npm project with a lock file, then secrets for every project. */
+function gates(root: string): { name: string; command: string }[] {
+  const list: { name: string; command: string }[] = []
+  if (existsSync(join(root, 'package-lock.json'))) {
+    let pkg: Record<string, unknown> | null = null
+    try {
+      pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+    } catch {}
+    const uses = (name: string) =>
+      ['dependencies', 'devDependencies'].some((field) => {
+        const deps = pkg?.[field]
+        return typeof deps === 'object' && deps !== null && Object.hasOwn(deps, name)
+      })
+    if (uses('typescript') && existsSync(join(root, 'tsconfig.json'))) list.push({ name: 'typecheck', command: 'npm ci && npx tsc --noEmit' })
+    if (uses('eslint')) list.push({ name: 'lint', command: 'npm ci && npx eslint .' })
+    list.push({ name: 'audit', command: 'npm audit --audit-level=high' })
+  }
+  list.push({ name: 'secrets', command: 'npx --yes secretlint@14 "**/*"' })
+  return list
 }
 
 function testCommand(root: string, given: string | undefined): string {
