@@ -178,7 +178,7 @@ describe('a working tree with changes', () => {
     const t = fakeTerminal('n')
     const ran = await loopWith(usualAgent().agent, p.dir, specFile(), t.terminal)
     expect(ran.code).toBe(0)
-    expect(t.asked).toEqual([])
+    expect(t.asked).toEqual(['What next?'])
   })
 
   it.each([
@@ -199,7 +199,7 @@ describe('a working tree with changes', () => {
     const fake = usualAgent()
     const t = fakeTerminal('y')
     const ran = await loopWith(fake.agent, p.dir, specFile(), t.terminal)
-    expect(t.asked).toHaveLength(1)
+    expect(t.asked).toEqual([expect.stringContaining('Go on?'), 'What next?'])
     expect(ran.stderr + t.asked.join('\n')).toContain(named)
     expect(ran.code).toBe(0)
     expect(fake.roles()[0]).toBe('test-writer')
@@ -210,7 +210,7 @@ describe('a working tree with changes', () => {
     p.write({ 'src/other.js': 'export const other = 2\n' })
     const t = fakeTerminal('Go on')
     await loopWith(usualAgent().agent, p.dir, specFile(), t.terminal)
-    expect(t.menus).toMatchObject([{ question: expect.stringContaining('Go on?'), choices: ['Go on', 'Cancel'], initial: 1 }])
+    expect(t.menus).toMatchObject([{ question: expect.stringContaining('Go on?'), choices: ['Go on', 'Cancel'], initial: 1 }, { question: 'What next?' }])
   })
 
   it('[TREE-1] picking Go on goes on', async () => {
@@ -258,7 +258,7 @@ describe('a working tree with changes', () => {
     const t = fakeTerminal('n')
     const ran = await loopWith(usualAgent().agent, p.dir, specFile(), t.terminal)
     expect(ran.code).toBe(0)
-    expect(t.asked).toEqual([])
+    expect(t.asked).toEqual(['What next?'])
   })
 
   it('[TREE-1] the spec file in the working tree is not a change', async () => {
@@ -267,7 +267,7 @@ describe('a working tree with changes', () => {
     const t = fakeTerminal('n')
     const ran = await loopWith(usualAgent().agent, p.dir, join(p.dir, 'specs/add.md'), t.terminal)
     expect(ran.code).toBe(0)
-    expect(t.asked).toEqual([])
+    expect(t.asked).toEqual(['What next?'])
   })
 
   it('[TREE-1] the spec file is not a change but another new file beside it is', async () => {
@@ -276,7 +276,7 @@ describe('a working tree with changes', () => {
     const t = fakeTerminal('y')
     const ran = await loopWith(usualAgent().agent, p.dir, 'specs/add.md', t.terminal)
     expect(ran.code).toBe(0)
-    expect(t.asked).toHaveLength(1)
+    expect(t.asked).toEqual([expect.stringContaining('Go on?'), 'What next?'])
     const shown = ran.stderr + t.asked.join('\n')
     expect(shown).toContain('specs/later.md')
     expect(shown).not.toContain('specs/add.md')
@@ -1026,7 +1026,7 @@ describe('the warning, wherever the loop runs from', () => {
     const t = fakeTerminal('y')
     const ran = await loopWith(usualAgent().agent, join(p.dir, 'src'), specFile(), t.terminal)
     expect(ran.code).toBe(0)
-    expect(t.asked).toHaveLength(1)
+    expect(t.asked).toEqual([expect.stringContaining('Go on?'), 'What next?'])
     expect(ran.stderr + t.asked.join('\n')).toContain('README.md')
   })
 
@@ -1036,7 +1036,7 @@ describe('the warning, wherever the loop runs from', () => {
     const t = fakeTerminal('y')
     const ran = await loopWith(usualAgent().agent, p.dir, specFile(SPEC_TEXT, 'README.md'), t.terminal)
     expect(ran.code).toBe(0)
-    expect(t.asked).toHaveLength(1)
+    expect(t.asked).toEqual([expect.stringContaining('Go on?'), 'What next?'])
     expect(ran.stderr + t.asked.join('\n')).toContain('README.md')
   })
 
@@ -1047,7 +1047,7 @@ describe('the warning, wherever the loop runs from', () => {
     const fake = fakeAgent({ 'test-writer': [firstTestWriter], cheater: [nothingFound] })
     const ran = await loopWith(fake.agent, join(p.dir, 'src'), 'specs/add.md', t.terminal)
     expect(ran.code).toBe(0)
-    expect(t.asked).toEqual([])
+    expect(t.asked).toEqual(['What next?'])
     const cheater = fake.seen.find((s) => s.session.role === 'cheater')!
     expect(cheater.files['src/specs/add.md']).toBeUndefined()
     for (const [path, text] of Object.entries(cheater.files)) expect(text, path).not.toContain('U2W')
