@@ -144,7 +144,7 @@ describe('running with no command', () => {
     const ran = await cli(p.dir, undefined, '--spec', specFile(), '--permission-mode', 'plan')
     expect(ran.code).toBe(0)
     expect(filesIn(p.dir)['proof/criteria/add.md']).toBe(CRITERIA)
-    expect(claude.calls()).toHaveLength(2)
+    expect(claude.calls()).toHaveLength(1)
     for (const c of claude.calls()) expect(c.options.permissionMode).toBe('plan')
   })
 
