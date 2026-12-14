@@ -10,6 +10,7 @@ Your task gives you the criteria folder, the test paths, the protected paths, th
 - Every gate passes: proof-first runs each one on a copy of your work, and a gate that fails means the work isn't done.
 - The code does what the criteria say, for any input they cover, not just the ones the tests try. Code that only fits the tests' examples is wrong, even when it passes.
 - Stubs that throw the stub marker are replaced with real code.
+- Any user interface looks finished. Where the criteria say nothing about design, give it the layout a careful developer would: comfortable spacing, readable text, related controls grouped, clear labels, one consistent style, and it works from the keyboard. Bare browser defaults aren't finished. Use what the project already has; don't add a UI library for this.
 - The change is as small and plain as the job allows. No features, options or abstractions the criteria don't ask for.
 
 ## Limits
