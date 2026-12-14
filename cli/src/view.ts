@@ -22,58 +22,114 @@ interface Assertion {
   consts: Map<string, ts.Expression>
 }
 
+/** A line under a test: an assertion it makes, or a call to a helper with the assertions reached through it (VIEW-5). */
+type Item = { assertion: Assertion } | { call: string; assertions: Assertion[] }
+
 interface Test {
   /** The test file's path. */
   file: string
   name: string
   tags: Set<string>
   cases: string[]
+  items: Item[]
+  /** Every assertion, in the test and in the helpers it reaches. */
   assertions: Assertion[]
+  /** What tells this test apart from the one at the last commit: its file, name and text, and the helpers it reaches in the test paths (VIEW-4). */
+  print: string
+  /** The lines under its name, each with its indent: cases, assertions and helper calls. */
+  lines: [number, string][]
+}
+
+/** The project as at the last commit: its files in dir, or null with no commit, and its criteria (VIEW-4). */
+export interface Before {
+  dir: string | null
+  criteria: Criterion[]
 }
 
 /**
  * The view of the Vitest and Jest test files in dir, under config's test
  * paths, for these criteria, in their order (VIEW-1 to FLAG-3). dir holds
- * the project's files. Ends with a newline.
+ * the project's files. With before, only criteria that changed since then
+ * are shown (VIEW-4). Ends with a newline.
  */
-export function testView(dir: string, config: ProofConfig, criteria: Criterion[]): string {
+export function testView(dir: string, config: ProofConfig, criteria: Criterion[], before?: Before): string {
+  const now = readProject(dir, config)
+  if (now === null) return 'What the tests check:\n\nNo Vitest or Jest tests to show.\n'
+  const { tests, results } = now
+
+  const then = before && before.dir !== null ? readProject(before.dir, config)?.tests ?? [] : []
+  let shown = criteria
+  if (before) {
+    const prints = (list: Test[], id: string) => list.filter((t) => t.tags.has(id)).map((t) => t.print).sort().join('\n\n')
+    shown = criteria.filter((c) => {
+      const was = before.criteria.find((o) => o.id === c.id)
+      return !was || was.title !== c.title || was.description !== c.description || prints(tests, c.id) !== prints(then, c.id)
+    })
+    if (shown.length === 0) return 'What the tests check:\n\nNo criteria or tests changed since the last commit.\n'
+  }
+
+  const out = ['What the tests check:', '']
+  const showing = new Set<Test>()
+  for (const criterion of shown) {
+    const was = before?.criteria.find((o) => o.id === criterion.id)
+    out.push(`${criterion.id}: ${criterion.title}${before ? (was ? ' (changed)' : ' (new)') : ''}`)
+    // VIEW-6: what changed in a criterion that was there before.
+    if (was && (was.title !== criterion.title || was.description !== criterion.description)) {
+      out.push('  Criterion text:', ...diff(textOf(was), textOf(criterion)).filter(([mark]) => mark !== '').map(([mark, text]) => `    ${mark} ${text}`))
+    }
+    const named = tests.filter((t) => t.tags.has(criterion.id))
+    const prior = was ? then.filter((t) => t.tags.has(criterion.id)) : []
+    const same = (a: Test, b: Test) => a.file === b.file && a.name === b.name
+    if (named.length === 0) out.push('  ⚠ No test names this criterion.')
+    for (const test of named) {
+      showing.add(test)
+      const earlier = prior.filter((t) => same(t, test))
+      const mark = !was ? '' : earlier.length === 0 ? '+ ' : earlier.some((t) => t.print === test.print) ? '' : '~ '
+      out.push(test.assertions.length === 0 ? `  ${mark}⚠ ${test.name} (no assertion)` : `  ${mark}${test.name}`)
+      if (mark === '~ ') {
+        const key = ([indent, text]: [number, string]) => `${indent}\0${text}`
+        const old = earlier[0]!.lines
+        const byKey = new Map([...old, ...test.lines].map((l) => [key(l), l] as const))
+        for (const [m, k] of diff(old.map(key), test.lines.map(key))) {
+          const [indent, text] = byKey.get(k)!
+          out.push(`${' '.repeat(indent)}${m === '' ? '' : `${m} `}${text}`)
+        }
+      } else out.push(...test.lines.map(([indent, text]) => `${' '.repeat(indent)}${text}`))
+    }
+    const gone = new Set(prior.filter((t) => !named.some((n) => same(n, t))).map((t) => t.name))
+    out.push(...[...gone].map((name) => `  - ${name} (removed)`))
+    out.push('')
+  }
+  const unchecked = results.unchecked([...showing].flatMap((t) => t.assertions))
+  if (unchecked.length > 0) out.push('Results no test checks:', ...unchecked.map((u) => `  ⚠ ${u}`), '')
+  return out.join('\n') + '\n'
+}
+
+/** Every test in the project's test files, by file, and what they check of results; or null with no test file. */
+function readProject(dir: string, config: ProofConfig): { tests: Test[]; results: Results } | null {
   const root = resolve(dir)
   const files = listFiles(root)
     .filter((path) => TEST_FILE.test(path) && config.tests.paths.some((p) => matches(p, path)))
     .filter((path) => isTestFile(ts.createSourceFile(path, readFileSync(join(root, path), 'utf8'), ts.ScriptTarget.Latest, true)))
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-  if (files.length === 0) return 'What the tests check:\n\nNo Vitest or Jest tests to show.\n'
+  if (files.length === 0) return null
 
   const tests: Test[] = []
   const results = new Results(root)
   for (const [program, paths] of programs(root, files)) {
     const checker = program.getTypeChecker()
+    const helpers = new Helpers(checker, root, config)
     for (const path of paths) {
       const source = program.getSourceFile(join(root, path))
       if (!source) continue
-      for (const test of readTests(source, path)) {
+      for (const test of readTests(source, path, helpers)) {
         tests.push(test)
         for (const a of test.assertions) results.add(checker, a)
       }
     }
   }
   tests.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0))
-
-  const out = ['What the tests check:', '']
-  for (const criterion of criteria) {
-    out.push(`${criterion.id}: ${criterion.title}`)
-    const named = tests.filter((t) => t.tags.has(criterion.id))
-    if (named.length === 0) out.push('  ⚠ No test names this criterion.')
-    for (const test of named) {
-      out.push(test.assertions.length === 0 ? `  ⚠ ${test.name} (no assertion)` : `  ${test.name}`)
-      out.push(...test.cases.map((c) => `    case ${c}`))
-      out.push(...test.assertions.map((a) => `    ${weak(a) ? `⚠ ${show(a)} (checks almost nothing)` : show(a)}`))
-    }
-    out.push('')
-  }
-  const unchecked = results.unchecked()
-  if (unchecked.length > 0) out.push('Results no test checks:', ...unchecked.map((u) => `  ⚠ ${u}`), '')
-  return out.join('\n') + '\n'
+  return { tests, results }
 }
 
 /** Every file under root, as a path with "/", outside .git and node_modules. */
@@ -85,6 +141,30 @@ function listFiles(root: string, under = ''): string[] {
     else if (entry.isFile()) found.push(path)
   }
   return found
+}
+
+/** A criterion's title and text, a line each, blank lines left out (VIEW-6). */
+function textOf(c: Criterion): string[] {
+  return [c.title, ...c.description.split('\n')].map((l) => l.trimEnd()).filter((l) => l.trim() !== '')
+}
+
+/** The lines of a and b in order, each marked "-" when only a has it, "+" when only b does, or "" when both do. Where lines were both dropped and added, the dropped come first. */
+function diff(a: string[], b: string[]): ['-' | '+' | '', string][] {
+  const common = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0))
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) common[i]![j] = a[i] === b[j] ? common[i + 1]![j + 1]! + 1 : Math.max(common[i + 1]![j]!, common[i]![j + 1]!)
+  }
+  const out: ['-' | '+' | '', string][] = []
+  let i = 0
+  let j = 0
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) {
+      out.push(['', a[i++]!])
+      j++
+    } else if (j === b.length || (i < a.length && common[i + 1]![j]! >= common[i]![j + 1]!)) out.push(['-', a[i++]!])
+    else out.push(['+', b[j++]!])
+  }
+  return out
 }
 
 // ---- Reading the tests -------------------------------------------------------
@@ -131,18 +211,7 @@ function isTestFile(source: ts.SourceFile): boolean {
 }
 
 /** The tests in a file, from top to bottom, leaving out skipped and to-do ones. */
-function readTests(source: ts.SourceFile, file: string): Test[] {
-  const helpers = new Map<string, ts.Node>()
-  const findHelpers = (node: ts.Node): void => {
-    if (ts.isFunctionDeclaration(node) && node.name && node.body) helpers.set(node.name.text, node.body)
-    else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && isConst(node) && node.initializer) {
-      const init = node.initializer
-      if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) helpers.set(node.name.text, init.body)
-    }
-    ts.forEachChild(node, findHelpers)
-  }
-  findHelpers(source)
-
+function readTests(source: ts.SourceFile, file: string, helpers: Helpers): Test[] {
   const tests: Test[] = []
   const visit = (node: ts.Node, describes: string[]): void => {
     const kind = ts.isCallExpression(node) ? kindOf(node) : null
@@ -154,13 +223,24 @@ function readTests(source: ts.SourceFile, file: string): Test[] {
         if (fn) visit(fn.body, names)
         return
       }
+      const name = names.map(tidy).filter((n) => n !== '').join(' > ')
+      const read = fn ? itemsIn(fn.body, helpers) : { items: [], reached: new Set<ts.Node>() }
       tests.push({
         file,
-        name: names.map(tidy).filter((n) => n !== '').join(' > '),
+        name,
         tags: new Set(names.flatMap((n) => [...n.matchAll(TAG)].map((m) => m[1]!))),
         cases: kind.table && ts.isArrayLiteralExpression(kind.table) ? kind.table.elements.map((e) => collapse(e.getText())) : [],
-        assertions: fn ? assertionsIn(fn.body, helpers) : [],
+        items: read.items,
+        assertions: read.items.flatMap((i) => ('assertion' in i ? [i.assertion] : i.assertions)),
+        print: [file, name, collapse(node.getText()), ...helpers.prints(read.reached)].join('\0'),
+        lines: [],
       })
+      const test = tests[tests.length - 1]!
+      test.lines.push(...test.cases.map((c): [number, string] => [4, `case ${c}`]))
+      for (const item of test.items) {
+        if ('assertion' in item) test.lines.push([4, line(item.assertion)])
+        else test.lines.push([4, item.call], ...item.assertions.map((a): [number, string] => [6, line(a)]))
+      }
       return
     }
     ts.forEachChild(node, (child) => visit(child, describes))
@@ -182,40 +262,128 @@ function isConst(decl: ts.VariableDeclaration): boolean {
   return ts.isVariableDeclarationList(decl.parent) && (decl.parent.flags & ts.NodeFlags.Const) !== 0
 }
 
-/** The assertions made in body, in the order written, with those of the same file's helpers it calls where it calls them. */
-function assertionsIn(body: ts.Node, helpers: Map<string, ts.Node>): Assertion[] {
+/** The test's own consts, by name: the first declaration of each (VIEW-2). */
+function constsIn(body: ts.Node): Map<string, ts.Expression> {
   const consts = new Map<string, ts.Expression>()
-  const findConsts = (node: ts.Node): void => {
+  const find = (node: ts.Node): void => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && isConst(node) && node.initializer && !consts.has(node.name.text)) {
       consts.set(node.name.text, node.initializer)
     }
-    ts.forEachChild(node, findConsts)
+    ts.forEachChild(node, find)
   }
-  findConsts(body)
+  find(body)
+  return consts
+}
 
-  const found: Assertion[] = []
-  const inside = new Set<string>()
-  const walk = (node: ts.Node, mine: Map<string, ts.Expression>): void => {
-    const a = assertionOf(node, mine)
+/** The lines under a test, in the order written, and the helpers it reaches. */
+function itemsIn(body: ts.Node, helpers: Helpers): { items: Item[]; reached: Set<ts.Node> } {
+  const consts = constsIn(body)
+  const items: Item[] = []
+  const reached = new Set<ts.Node>()
+  const walk = (node: ts.Node): void => {
+    const a = assertionOf(node, consts)
     if (a) {
-      found.push(a)
+      items.push({ assertion: a })
       return
     }
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-      const name = node.expression.text
-      const helper = helpers.get(name)
-      if (helper && !inside.has(name)) {
-        node.arguments.forEach((arg) => walk(arg, mine))
-        inside.add(name)
-        walk(helper, new Map())
-        inside.delete(name)
+    const helper = ts.isCallExpression(node) ? helpers.of(node) : null
+    if (helper && ts.isCallExpression(node)) {
+      node.arguments.forEach(walk)
+      const inner = helpers.read(helper)
+      reached.add(helper)
+      inner.reached.forEach((h) => reached.add(h))
+      if (inner.assertions.length > 0) items.push({ call: render(node, consts), assertions: inner.assertions })
+      return
+    }
+    ts.forEachChild(node, walk)
+  }
+  walk(body)
+  return { items, reached }
+}
+
+/** The project's own functions that tests call, and what each reaches (VIEW-5). */
+class Helpers {
+  private readonly roots: string[]
+  private readonly done = new Map<ts.Node, { assertions: Assertion[]; reached: Set<ts.Node> }>()
+
+  constructor(
+    private readonly checker: ts.TypeChecker,
+    private readonly root: string,
+    private readonly config: ProofConfig,
+  ) {
+    this.roots = [root, realpathSync(root)]
+  }
+
+  /** The declaration of the project function a call calls, or null. */
+  of(call: ts.CallExpression): ts.Node | null {
+    const callee = bare(call.expression)
+    let symbol = this.checker.getSymbolAtLocation(ts.isPropertyAccessExpression(callee) ? callee.name : callee)
+    if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol)
+    for (const decl of symbol?.declarations ?? []) {
+      if (bodyOf(decl) && this.inProject(decl)) return decl
+    }
+    return null
+  }
+
+  /** Every assertion reached through a helper, in the order written, and every helper it reaches. A helper reached from inside itself adds nothing. */
+  read(helper: ts.Node): { assertions: Assertion[]; reached: Set<ts.Node> } {
+    const known = this.done.get(helper)
+    if (known) return known
+    const result = { assertions: [] as Assertion[], reached: new Set<ts.Node>() }
+    this.done.set(helper, result)
+    const none = new Map<string, ts.Expression>()
+    const walk = (node: ts.Node): void => {
+      const a = assertionOf(node, none)
+      if (a) {
+        result.assertions.push(a)
         return
       }
+      const inner = ts.isCallExpression(node) ? this.of(node) : null
+      if (inner) {
+        node.forEachChild(walk)
+        if (inner !== helper && !result.reached.has(inner)) {
+          const read = this.read(inner)
+          result.reached.add(inner)
+          read.reached.forEach((h) => result.reached.add(h))
+          result.assertions.push(...read.assertions)
+        }
+        return
+      }
+      ts.forEachChild(node, walk)
     }
-    ts.forEachChild(node, (child) => walk(child, mine))
+    walk(bodyOf(helper)!)
+    return result
   }
-  walk(body, consts)
-  return found
+
+  /** The text of each helper in the test paths, in a fixed order. */
+  prints(reached: Set<ts.Node>): string[] {
+    return [...reached]
+      .map((h) => ({ file: this.path(h), text: collapse(h.getText()), at: h.getStart() }))
+      .filter((h) => h.file !== null && this.config.tests.paths.some((p) => matches(p, h.file!)))
+      .sort((a, b) => (a.file! < b.file! ? -1 : a.file! > b.file! ? 1 : a.at - b.at))
+      .map((h) => `${h.file}\0${h.text}`)
+  }
+
+  private path(node: ts.Node): string | null {
+    const file = resolve(node.getSourceFile().fileName)
+    for (const r of this.roots) if (file.startsWith(r + sep)) return file.slice(r.length + 1).split(sep).join('/')
+    return null
+  }
+
+  private inProject(node: ts.Node): boolean {
+    const source = node.getSourceFile()
+    return this.path(node) !== null && !source.isDeclarationFile && !resolve(source.fileName).split(sep).includes('node_modules')
+  }
+}
+
+/** The body of a function, method or const set to one, or null. */
+function bodyOf(decl: ts.Node): ts.Node | null {
+  if ((ts.isFunctionDeclaration(decl) || ts.isMethodDeclaration(decl)) && decl.body) return decl.body
+  if ((ts.isVariableDeclaration(decl) || ts.isPropertyAssignment(decl)) && decl.initializer) {
+    const init = decl.initializer
+    if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) return init.body
+  }
+  return null
 }
 
 /** The assertion this call ends, like expect(x).not.toBe(y), or null. */
@@ -239,6 +407,11 @@ function assertionOf(node: ts.Node, consts: Map<string, ts.Expression>): Asserti
 }
 
 // ---- Showing an assertion ----------------------------------------------------
+
+/** An assertion's line, flagged when it checks almost nothing (FLAG-2). */
+function line(a: Assertion): string {
+  return weak(a) ? `⚠ ${show(a)} (checks almost nothing)` : show(a)
+}
 
 function show(a: Assertion): string {
   const args = a.args.map((arg) => render(arg, a.consts)).join(', ')
@@ -373,6 +546,8 @@ function defaultOptions(): ts.CompilerOptions {
 /** A project function some assertion checks the result of. */
 interface Checked {
   name: string
+  /** The assertions that check a result of it. */
+  by: Set<Assertion>
   /** Its result's properties declared in the project, that aren't methods or functions, in order. */
   properties: string[]
   checked: Set<string>
@@ -391,6 +566,7 @@ class Results {
     const target = this.target(checker, a.subject)
     if (!target) return
     const { fn, property } = target
+    fn.by.add(a)
     if (property !== null) {
       fn.checked.add(property)
       return
@@ -406,9 +582,11 @@ class Results {
     }
   }
 
-  /** Each project function with properties no assertion checks, as "name(): a, b", in order of name. */
-  unchecked(): string[] {
+  /** Each project function with properties no assertion checks, that one of these assertions checks a result of, as "name(): a, b", in order of name. */
+  unchecked(shown: Assertion[]): string[] {
+    const showing = new Set(shown)
     return [...this.functions.values()]
+      .filter((f) => [...f.by].some((a) => showing.has(a)))
       .map((f) => ({ name: f.name, left: f.properties.filter((p) => !f.checked.has(p)) }))
       .filter((f) => f.left.length > 0)
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
@@ -455,7 +633,7 @@ class Results {
     if (!symbol || !decl || !this.inProject(decl)) return null
     let fn = this.functions.get(decl)
     if (!fn) {
-      fn = { name: symbol.name, properties: [], checked: new Set() }
+      fn = { name: symbol.name, by: new Set(), properties: [], checked: new Set() }
       this.functions.set(decl, fn)
     }
     const result = checker.getTypeAtLocation(call)

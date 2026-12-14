@@ -2,7 +2,7 @@ import { CheckError, hashWithRules, runCheck } from './check.js'
 import { Repo } from './git.js'
 import { init } from './init.js'
 import type { QueryFn } from './claude.js'
-import { approve, loop } from './loop.js'
+import { approve, loop, review } from './loop.js'
 import type { CheckReport } from './types.js'
 
 export type { Io } from './types.js'
@@ -16,6 +16,8 @@ const USAGE = `Usage:
   proof-first check --base <ref> [--head <ref>]   Run every check on the change from base to head (HEAD by default)
   proof-first hash [--base <ref>]                  Print the approval hash of the protected files committed at HEAD,
                                                    under the settings at <ref> (HEAD by default)
+  proof-first review                               Show what the tests check, for the criteria whose text or tests
+                                                   changed in the working tree since the last commit
   proof-first approve                              Print the git command that approves the criteria and tests as they
                                                    are in the working tree
   proof-first [--spec <file>] [--permission-mode <mode>]
@@ -41,6 +43,7 @@ export async function main(argv: string[], io: Io, deps: { query?: QueryFn } = {
   if (command === 'init') return init(rest, io)
   if (command === 'loop') return loop(rest, io, deps.query)
   if (command === 'approve') return approve(rest, io)
+  if (command === 'review') return review(rest, io)
   let options: Map<string, string>
   try {
     options = readOptions(rest, command === 'check' ? ['base', 'head'] : ['base'])
