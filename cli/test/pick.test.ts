@@ -9,7 +9,7 @@ import { chmodSync, existsSync, fstatSync, readFileSync, writeFileSync } from 'n
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { runLoop } from '../src/loop.js'
-import type { AgentAdapter, Role, Terminal } from '../src/types.js'
+import type { AgentAdapter, PermissionMode, Role, Terminal } from '../src/types.js'
 import { CRITERIA, IMPLEMENTATION, RUNNER, STUB, WRONG, key, runner, settings } from './helpers/fixture.js'
 import {
   type Fake,
@@ -28,6 +28,7 @@ import {
   SPEC,
   tempDir,
   writeIn,
+  commitWorkingTree,
 } from './helpers/loop.js'
 
 type Project = ReturnType<typeof loopProject>
@@ -108,7 +109,7 @@ interface Ran {
 const now = () => performance.timeOrigin + performance.now()
 
 /** Runs the loop with a fake terminal giving these answers, or with no terminal when answers is null. */
-async function pick(p: Project, agent: AgentAdapter, answers: (string | null)[] | null, spec = specFile()): Promise<Ran> {
+async function pick(p: Project, agent: AgentAdapter, answers: (string | null)[] | null, spec = specFile(), mode?: PermissionMode): Promise<Ran> {
   const out: string[] = []
   const err: string[] = []
   const fake = fakeTerminal(...(answers ?? []))
@@ -130,7 +131,7 @@ async function pick(p: Project, agent: AgentAdapter, answers: (string | null)[] 
       return fake.terminal.choose(question, choices, initial)
     },
   }
-  const code = await runLoop({ cwd: p.dir, spec, agent, stdout: (t) => out.push(t), stderr: (t) => err.push(t), ...(answers === null ? {} : { terminal }) })
+  const code = await runLoop({ cwd: p.dir, spec, agent, stdout: (t) => out.push(t), stderr: (t) => err.push(t), ...(answers === null ? {} : { terminal }), ...(mode ? { permissionMode: mode } : {}) })
   const stdout = out.join('')
   const last = picks[picks.length - 1]
   return { code, stdout, stderr: err.join(''), menus: fake.menus, picks, after: last ? stdout.slice(last.at) : stdout, spinner: fake.spinner, spins }
@@ -178,6 +179,24 @@ describe('the What next? question', () => {
     expect(fake.roles()).not.toContain('implementer')
     expect(ran.stdout).toContain('proof-first implement')
     expect(ran.code).toBe(0)
+  })
+})
+
+describe('the What next? question with findings', () => {
+  it('[PICK-1] without a terminal, a summary with findings still exits 1, with the hint', async () => {
+    const p = signingProject()
+    const ran = await pick(p, fakeAgent({ 'test-writer': [passingTestWriter], cheater: [nothingFound] }).agent, null)
+    expect(ran.stdout).toContain('[RED-1]')
+    expect(ran.stdout).toContain('proof-first implement')
+    expect(ran.code).toBe(1)
+  })
+
+  it('[PICK-1] cancelling with findings exits 1, as Quit does', async () => {
+    const p = signingProject()
+    const ran = await pick(p, fakeAgent({ 'test-writer': [passingTestWriter], cheater: [nothingFound] }).agent, [null])
+    expect(whatNext(ran)).toHaveLength(1)
+    expect(ran.after).toContain('proof-first implement')
+    expect(ran.code).toBe(1)
   })
 })
 
@@ -289,6 +308,31 @@ describe('Approve', () => {
     expect(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'main'], { encoding: 'utf8' }).trim()).toBe(start)
   })
 
+  it("[SIGN-1] signs with the developer's own signing program", async () => {
+    const p = signingProject()
+    const dir = tempDir('proof-first-signer-')
+    const log = join(dir, 'signed.log')
+    const program = join(dir, 'my-signer')
+    writeFileSync(
+      program,
+      `#!/usr/bin/env node
+const { appendFileSync } = require('node:fs')
+const { spawnSync } = require('node:child_process')
+appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(' ') + '\\n')
+const ran = spawnSync('ssh-keygen', process.argv.slice(2), { stdio: 'inherit' })
+process.exit(ran.status ?? 1)
+`,
+    )
+    chmodSync(program, 0o755)
+    p.git('config', 'gpg.ssh.program', program)
+    const start = p.git('rev-parse', 'HEAD')
+    await pick(p, agentWith().agent, ['Approve'])
+    expect(commitsSince(p, start)).toHaveLength(1)
+    expect(existsSync(log)).toBe(true)
+    expect(readFileSync(log, 'utf8')).toMatch(/-Y sign/)
+    expect(signedByApprover(p)).toBe(true)
+  })
+
   it("[SIGN-1] runs the developer's hooks with proof-first's standard error, and no spinner while git runs", async () => {
     const p = signingProject()
     const log = join(tempDir('proof-first-hook-'), 'hook.json')
@@ -353,7 +397,9 @@ fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify({ stderr: s.dev + ':' + 
  * then puts text above and below what's there, replaces the file, or exits
  * with a code.
  */
-function fakeEditor(options: { above?: string; below?: string; replace?: string; exit?: number } = {}): { calls: () => { file: string; before: string }[] } {
+function fakeEditor(
+  options: { above?: string; below?: string; replace?: string; exit?: number; configIn?: Project } = {},
+): { calls: () => { file: string; before: string; stdio: (string | null)[] }[] } {
   const dir = tempDir('proof-first-editor-')
   const log = join(dir, 'calls.jsonl')
   const script = join(dir, 'editor.cjs')
@@ -362,20 +408,22 @@ function fakeEditor(options: { above?: string; below?: string; replace?: string;
     `const fs = require('node:fs')
 const file = process.argv[process.argv.length - 1]
 const before = fs.readFileSync(file, 'utf8')
-fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ file, before }) + '\\n')
+const stdio = [0, 1, 2].map((fd) => { try { const s = fs.fstatSync(fd); return s.dev + ':' + s.ino + ':' + s.rdev } catch { return null } })
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ file, before, stdio }) + '\\n')
 if (${options.exit ?? 0} !== 0) process.exit(${options.exit ?? 0})
 const replace = ${JSON.stringify(options.replace ?? null)}
 fs.writeFileSync(file, replace !== null ? replace : ${JSON.stringify(options.above ?? '')} + before + ${JSON.stringify(options.below ?? '')})
 `,
   )
-  process.env.GIT_EDITOR = `node ${JSON.stringify(script)}`
+  if (options.configIn) options.configIn.git('config', 'core.editor', `node ${JSON.stringify(script)}`)
+  else process.env.GIT_EDITOR = `node ${JSON.stringify(script)}`
   return {
     calls: () =>
       existsSync(log)
         ? readFileSync(log, 'utf8')
             .split('\n')
             .filter(Boolean)
-            .map((l) => JSON.parse(l) as { file: string; before: string })
+            .map((l) => JSON.parse(l) as { file: string; before: string; stdio: (string | null)[] })
         : [],
   }
 }
@@ -402,6 +450,23 @@ describe('Request a revision', () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]!.before).toBe(`\n${NOTE}\n`)
     expect(relative(p.dir, calls[0]!.file).startsWith('..')).toBe(true)
+  })
+
+  it("[REVISE-1] uses core.editor when no editor is set in the environment, with proof-first's own standard streams", async () => {
+    const p = signingProject()
+    const editor = fakeEditor({ above: 'Add a criterion for zero.\n', configIn: p })
+    await pick(p, agentWith(undefined, { 'test-writer': [revisingTestWriter] }).agent, ['Request a revision', 'Quit'])
+    const calls = editor.calls()
+    expect(calls).toHaveLength(1)
+    const mine = [0, 1, 2].map((fd) => {
+      try {
+        const s = fstatSync(fd)
+        return `${s.dev}:${s.ino}:${s.rdev}`
+      } catch {
+        return null
+      }
+    })
+    expect(calls[0]!.stdio).toEqual(mine)
   })
 
   it('[REVISE-1] runs one test-writer session with the spec and the note exactly as written, and no cheater', async () => {
@@ -474,6 +539,21 @@ describe('Request a revision', () => {
     expect(existsSync(calls[0]!.file)).toBe(false)
   })
 
+  it('[QUIT-1] after a revision, the hint has the revised hash and the exit code follows the revised summary', async () => {
+    const p = signingProject()
+    fakeEditor({ above: 'Add a criterion for zero.\n' })
+    const revisingAndPassing: Play = (dir, session) => {
+      revisingTestWriter(dir, session)
+      writeIn(dir, { 'src/add.js': IMPLEMENTATION })
+    }
+    const ran = await pick(p, agentWith(undefined, { 'test-writer': [revisingAndPassing] }).agent, ['Request a revision', 'Quit'])
+    expect(whatNext(ran)).toHaveLength(2)
+    expect(ran.stdout.slice(0, ran.picks[0]!.at)).not.toContain('[RED-1]')
+    expect(ran.code).toBe(1)
+    commitWorkingTree(p)
+    expect(ran.after).toContain(approvalLine(p.hash('HEAD')))
+  })
+
   it("[REVISE-1] then Approve commits the revision's work", async () => {
     const p = signingProject()
     fakeEditor({ above: 'Add a criterion for zero.\n' })
@@ -482,6 +562,7 @@ describe('Request a revision', () => {
     expect(commitsSince(p, start)).toHaveLength(1)
     expect(filesAt(p, 'HEAD')['proof/criteria/add.md']).toContain('ADD-3: Adding zero')
     expect(signedByApprover(p)).toBe(true)
+    expect(p.git('log', '-1', '--format=%B', 'HEAD')).toContain(`Proof-Approved: ${p.hash('HEAD')}`)
   })
 })
 
@@ -499,6 +580,30 @@ describe('the implementer after Approve', () => {
     expect(session.skill).toBe(skill)
     for (const part of ['proof/criteria/', 'test/', 'src/contract.js', 'node test/run.mjs']) expect(session.task).toContain(part)
     expect(relative(p.dir, session.report).startsWith('..')).toBe(true)
+  })
+
+  it('[IMPL-2] runs with the permission mode the loop was given', async () => {
+    const p = signingProject()
+    const fake = agentWith(implementsAdd)
+    await pick(p, fake.agent, ['Approve'], specFile(), 'plan')
+    const runs = fake.seen.filter((s) => s.session.role === 'implementer')
+    expect(runs).toHaveLength(1)
+    expect(runs[0]!.session.permissionMode).toBe('plan')
+  })
+
+  it("[IMPL-2] its task and skill say to leave the protected files alone and report a test that looks wrong, and the skill is its own", async () => {
+    const p = signingProject()
+    const fake = agentWith(implementsAdd)
+    await pick(p, fake.agent, ['Approve'])
+    const runs = fake.seen.filter((s) => s.session.role === 'implementer')
+    expect(runs).toHaveLength(1)
+    const { task, skill } = runs[0]!.session
+    for (const text of [task, skill]) {
+      expect(text).toMatch(/protected/i)
+      expect(text).toMatch(/report/i)
+    }
+    expect(skill).not.toBe(skillOrNull('test-writer'))
+    expect(skill).not.toBe(skillOrNull('cheater'))
   })
 
   it('[IMPL-2] is the last session: no test-writer or cheater runs after it', async () => {
@@ -548,6 +653,44 @@ describe('the implementer after Approve', () => {
     const ran = await pick(p, agentWith(cheating).agent, ['Approve'])
     expect(ran.after).toContain('[ADD-1] adds negatives')
     expect(ran.after).toContain('Tests passing: 1 of 3')
+    expect(ran.code).toBe(1)
+  })
+
+  it('[IMPL-3] puts back a protected file the implementer removed, and names it', async () => {
+    const p = signingProject()
+    const removing: Play = (dir) => {
+      implementsAdd(dir, undefined as never)
+      execFileSync('rm', [join(dir, 'test/run.mjs')])
+    }
+    const ran = await pick(p, agentWith(removing).agent, ['Approve'])
+    expect(readFileSync(join(p.dir, 'test/run.mjs'), 'utf8')).toBe(filesAt(p, 'HEAD')['test/run.mjs'])
+    expect(ran.after).toContain('test/run.mjs')
+    expect(ran.after).toContain('Tests passing: 3 of 3')
+    expect(ran.code).toBe(1)
+  })
+
+  it('[IMPL-3] puts back protected files as at the approval commit even when the implementer committed changes to them', async () => {
+    const p = signingProject()
+    const start = p.git('rev-parse', 'HEAD')
+    const committing: Play = (dir) => {
+      writeIn(dir, { 'src/add.js': WRONG['always-five'], 'test/run.mjs': runner([['[ADD-1] adds two numbers', 2, 3, 5]]) })
+      execFileSync('git', ['commit', '-q', '-a', '-m', 'Simplify the tests'], { cwd: dir })
+    }
+    const ran = await pick(p, agentWith(committing).agent, ['Approve'])
+    const approval = p.git('rev-list', '--reverse', `${start}..HEAD`).split('\n')[0]!
+    expect(approval).not.toBe('')
+    expect(readFileSync(join(p.dir, 'test/run.mjs'), 'utf8')).toBe(filesAt(p, approval)['test/run.mjs'])
+    expect(ran.after).toContain('test/run.mjs')
+    expect(ran.after).toContain('[ADD-1] adds negatives')
+    expect(ran.code).toBe(1)
+  })
+
+  it('[IMPL-3] a test run that gives no results counts as failing', async () => {
+    const p = signingProject()
+    const silent: Play = (dir) => writeIn(dir, { 'src/add.js': 'process.exit(0)\nexport function add(a, b) {\n  return a + b\n}\n' })
+    const ran = await pick(p, agentWith(silent).agent, ['Approve'])
+    expect(whatNext(ran)).toHaveLength(1)
+    expect(ran.after.trim()).not.toBe('')
     expect(ran.code).toBe(1)
   })
 

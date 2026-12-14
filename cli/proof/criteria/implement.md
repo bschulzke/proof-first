@@ -98,7 +98,8 @@ command.
 After `Approve` (once the commit is made) or `proof-first implement`, one
 implementer session runs, in the working tree at its top folder, with the
 role `implementer` and its skill, `skills/implementer.md` in the
-proof-first package, as ROLE-1 says. Its task names the criteria folder,
+proof-first package, as ROLE-1 says, and with the permission mode the loop
+or `implement` was given (PERM-1). Its task names the criteria folder,
 the test paths, the protected paths and the test command from the settings,
 and says to make the tests pass without changing the protected files, and
 to say in its report when a test or criterion looks wrong instead of
@@ -108,12 +109,14 @@ runs after it.
 ## IMPL-3: After the implementer, the loop checks its work
 
 When the implementer session ends, each protected file it added, changed or
-removed is put back as it is at the approval commit. Then the
+removed is put back as it is at the approval commit, even when the
+implementer made commits of its own. Then the
 tests run on a copy of the working tree's files, the way `check` runs them
 at head, and proof-first prints on standard output each protected file it
 put back, each test that fails, by name, then
 `Tests passing: <passed> of <total>`, and the implementer's report, if it
-wrote one. It exits 0
+wrote one. A test run that gives no results counts as failing, saying why.
+It exits 0
 when every test passes and no protected file was put back, and 1
 otherwise. It makes no commit and stages nothing: the implementer's work
 stays in the working tree for the developer.

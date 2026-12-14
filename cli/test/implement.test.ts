@@ -62,6 +62,7 @@ describe('proof-first implement', () => {
     const ran = await cli(p.dir, ['implement'])
     refused(ran, fake.calls().length)
     expect(ran.stderr).toMatch(/approval commit/i)
+    expect(ran.stderr).not.toMatch(/hash|approvers/i)
   })
 
   it('[IMPL-1] is refused when the approval at HEAD is not signed', async () => {
@@ -70,6 +71,7 @@ describe('proof-first implement', () => {
     const ran = await cli(p.dir, ['implement'])
     refused(ran, fake.calls().length)
     expect(ran.stderr).toMatch(/signed/i)
+    expect(ran.stderr).not.toMatch(/hash/i)
   })
 
   it('[IMPL-1] is refused when the approval at HEAD is signed with a key not in approvers', async () => {
@@ -78,6 +80,7 @@ describe('proof-first implement', () => {
     const ran = await cli(p.dir, ['implement'])
     refused(ran, fake.calls().length)
     expect(ran.stderr).toMatch(/approvers/i)
+    expect(ran.stderr).not.toMatch(/hash/i)
   })
 
   it("[IMPL-1] is refused when the approval's hash isn't the hash of the protected files at HEAD", async () => {
@@ -86,6 +89,7 @@ describe('proof-first implement', () => {
     const ran = await cli(p.dir, ['implement'])
     refused(ran, fake.calls().length)
     expect(ran.stderr).toMatch(/hash/i)
+    expect(ran.stderr).not.toMatch(/approvers|not signed|isn't signed/i)
   })
 
   it('[IMPL-1] is refused when protected files in the working tree differ from HEAD, naming each one', async () => {
@@ -96,6 +100,16 @@ describe('proof-first implement', () => {
     const ran = await cli(p.dir, ['implement'])
     refused(ran, fake.calls().length)
     for (const path of ['test/run.mjs', 'test/new.mjs', 'proof/criteria/add.md']) expect(ran.stderr).toContain(path)
+  })
+
+  it('[IMPL-1] is refused when a protected file was changed and staged after the approval', async () => {
+    const p = approved()
+    p.write({ 'test/run.mjs': RUNNER + '// staged after approval\n' })
+    p.git('add', 'test/run.mjs')
+    const fake = fakeClaude()
+    const ran = await cli(p.dir, ['implement'])
+    refused(ran, fake.calls().length)
+    expect(ran.stderr).toContain('test/run.mjs')
   })
 
   it('[IMPL-1] judges by the settings committed at HEAD', async () => {
