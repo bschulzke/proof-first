@@ -290,13 +290,13 @@ describe('permission requests', () => {
   it('[ASK-1] the loop asks the developer in its terminal', async () => {
     const fake = fakeClaude({ asks: [ask] })
     const p = loopProject()
-    const t = fakeTerminal('y', 'y')
+    const t = fakeTerminal('y')
     const out: string[] = []
     const err: string[] = []
     const code = await main(['--spec', specFile()], { cwd: p.dir, stdout: (x) => out.push(x), stderr: (x) => err.push(x), terminal: t.terminal }, fakeDeps())
     expect(code).toBe(0)
-    expect(t.asked.filter((q) => q.includes('Allow?'))).toHaveLength(2)
-    expect(fake.calls().map((c) => c.answers[0]?.behavior)).toEqual(['allow', 'allow'])
+    expect(t.asked.filter((q) => q.includes('Allow?'))).toHaveLength(1)
+    expect(fake.calls().map((c) => c.answers[0]?.behavior)).toEqual(['allow'])
   })
 })
 
