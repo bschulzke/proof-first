@@ -54,6 +54,18 @@ function block(text: string, id: string): string[] {
   return lines.slice(start, end === -1 ? undefined : end)
 }
 
+/** The lines of the "Helpers the tests use:" section, up to the next heading or the end, without the empty lines that end it, or null when there's none. */
+function helpers(text: string): string[] | null {
+  const lines = text.split('\n')
+  const start = lines.indexOf('Helpers the tests use:')
+  if (start === -1) return null
+  const rest = lines.slice(start + 1)
+  const next = rest.findIndex((l) => l !== '' && !l.startsWith(' '))
+  const body = next === -1 ? rest : rest.slice(0, next)
+  while (body.length > 0 && body[body.length - 1] === '') body.pop()
+  return body
+}
+
 /** The IDs of the criteria the view shows, in order. */
 const shown = (text: string) => [...text.matchAll(/^([A-Z][A-Z0-9]*-[0-9]+): /gm)].map((m) => m[1])
 
@@ -235,40 +247,58 @@ ${extra}`
       '    + add(0, n) toBe n',
       '    add(n, 0) toBe n',
       '  + ⚠ new one (no assertion)',
+      '    add(1, 1)',
       '  - old one (removed)',
     ])
   })
 
-  it('[VIEW-6] marks lines under a helper call, and a test changed only in a helper with no lines marked', async () => {
-    const helper = (body: string) => `import { expect } from 'vitest'
+  it('[VIEW-6] marks a changed helper and its lines where it is listed, and a new helper, and a test changed only in a helper with no lines marked', async () => {
+    const checks = (body: string, more = '') => `import { expect } from 'vitest'
 import { add } from '../src/add.js'
 
 export function checkSum(a: number, b: number, sum: number) {
 ${body}
 }
-`
+${more}`
+    const zero = '\nexport function checkZero(n: number) {\n  expect(add(n, 0)).toBe(n)\n}\n'
     const p = loopProject({
       files: {
         'src/add.js': STUB,
         'proof/criteria/add.md': criteria(A1, A2),
-        'test/checks.ts': helper('  expect(add(a, b)).toBe(sum)'),
+        'test/checks.ts': checks('  expect(add(a, b)).toBe(sum)'),
         'test/add.test.ts': tests(`import { checkSum } from './checks.js'\n\nit('[ADD-1] adds', () => {\n  checkSum(2, 3, 5)\n})\n\nit('[ADD-2] adds negatives', () => {\n  checkSum(-2, -3, -5)\n})\n`),
       },
     })
-    p.write({ 'test/checks.ts': helper('  const total = add(a, b)\n  expect(total).toBe(sum)\n  expect(add(b, a)).toBe(sum)') })
+    p.write({ 'test/checks.ts': checks('  const total = add(a, b)\n  expect(total).toBe(sum)\n  expect(add(b, a)).toBe(sum)') })
     const ran = await cli(p.dir, 'review')
-    expect(block(ran.stdout, 'ADD-1')).toEqual([
-      'ADD-1: Adding two numbers (changed)',
-      '  ~ adds',
-      '    checkSum(2, 3, 5)',
-      '      add(2, 3) toBe 5',
-      '      + add(3, 2) toBe 5',
+    expect(block(ran.stdout, 'ADD-1')).toEqual(['ADD-1: Adding two numbers (changed)', '  ~ adds', '    checkSum(2, 3, 5)'])
+    expect(helpers(ran.stdout)).toEqual([
+      '  ~ checkSum(a, b, sum) in test/checks.ts',
+      '    - add(a, b) toBe sum',
+      '    + const total = add(a, b)',
+      '    + total toBe sum',
+      '    + add(b, a) toBe sum',
     ])
     p.git('add', '-A')
     p.git('commit', '-q', '-m', 'Check both orders')
-    p.write({ 'test/checks.ts': helper('  const total = add(a, b)\n  void total\n  expect(total).toBe(sum)\n  expect(add(b, a)).toBe(sum)') })
+
+    p.write({
+      'test/checks.ts': checks('  const total = add(a, b)\n  expect(total).toBe(sum)\n  expect(add(b, a)).toBe(sum)', zero),
+      'test/add.test.ts': tests(
+        `import { checkSum, checkZero } from './checks.js'\n\nit('[ADD-1] adds', () => {\n  checkSum(2, 3, 5)\n})\n\nit('[ADD-2] adds negatives', () => {\n  checkSum(-2, -3, -5)\n  checkZero(-2)\n})\n`,
+      ),
+    })
     const again = await cli(p.dir, 'review')
-    expect(block(again.stdout, 'ADD-1')).toEqual(['ADD-1: Adding two numbers (changed)', '  ~ adds', '    checkSum(2, 3, 5)', '      add(2, 3) toBe 5', '      add(3, 2) toBe 5'])
+    expect(block(again.stdout, 'ADD-2')).toEqual(['ADD-2: Adding negatives (changed)', '  ~ adds negatives', '    checkSum(-2, -3, -5)', '    + checkZero(-2)'])
+    expect(helpers(again.stdout)).toEqual([
+      '  checkSum(a, b, sum) in test/checks.ts',
+      '    const total = add(a, b)',
+      '    total toBe sum',
+      '    add(b, a) toBe sum',
+      '',
+      '  + checkZero(n) in test/checks.ts',
+      '    add(n, 0) toBe n',
+    ])
   })
 
   it('[VIEW-6] marks every criterion new, with no marks on its tests, when there is no commit at HEAD', async () => {

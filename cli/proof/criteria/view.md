@@ -83,11 +83,14 @@ the last commit, and ` (changed)` otherwise. Under a changed criterion:
 - A test with no test of its file and name, at the last commit, naming
   the criterion, starts with `+ ` after its indent. A test changed since
   then (VIEW-4) starts with `~ `. A test unchanged has no mark.
-- Under a test marked `~`, each line of the test's own block, its cases,
-  its assertions and its helper calls, that wasn't in the same test's
-  block at the last commit starts with `+ ` after its indent, and each line
-  that's gone shows where it was, starting with `- `. Lines both have are
-  shown unmarked.
+- Under a test marked `~`, each line of the test's own block, its cases
+  and its steps, that wasn't in the same test's block at the last commit
+  starts with `+ ` after its indent, and each line that's gone shows where
+  it was, starting with `- `. Lines both have are shown unmarked.
+- A helper under `Helpers the tests use:` (VIEW-5) is marked the same
+  way, against the helper of its name in its file at the last commit: `+ `
+  before its line when there was none, and `~ ` when its text differs,
+  with its own lines marked as a changed test's are.
 - After its tests, each test that named it at the last commit, with no
   test of its file and name naming it now, is shown with no lines under
   it, as `  - name (removed)`.
@@ -114,15 +117,19 @@ ADD-2: Adding later (changed)
 Where lines were both dropped and added at one place, the dropped ones come
 first.
 
-## VIEW-5: An assertion in a helper shows under the call that reaches it
+## VIEW-5: A helper's lines are shown once, after the criteria
 
-When the test calls a helper whose assertions, or those of the helpers it
-calls in turn, are assertions of the test, the call shows as a line of its
-own, where the test makes it, indented four spaces: the call as written,
-with names shown as VIEW-7 says. Every assertion reached through that call
-follows it, in the order written, indented six spaces, shown as written in
-its helper with names shown as VIEW-7 says, and flagged as FLAG-2 says. A helper
-reached again from inside itself adds nothing. So these files:
+A test's call to a helper shows as a step like any other (VIEW-8), not
+followed by what the helper does. Every helper that a test shown calls,
+directly or through other helpers, and that reaches an assertion, is
+shown once in the whole view, after the criteria and the setup (VIEW-9),
+under `Helpers the tests use:`: by the path of its file, then where it's
+declared, `  `, its name with its parameters as written without their
+types, ` in `, and its file's path. A method's name comes after its
+object's or class's name and a dot. Under it come its steps, as a test's
+are (VIEW-8) but indented four spaces, and an empty line. Its parameters
+are shown as their names. A helper that reaches no assertion isn't listed,
+and with none to list there's no such section. So these files:
 
 ```ts
 // test/odds.ts
@@ -142,62 +149,114 @@ show as:
 ```
 DICE-1: Any number of each standard die
   counts d6 dice
-    expectOdds('2.78%')
-      percentages() toEqual ['2.78%']
+    await fill({ d6: 2 })
+    await expectOdds('2.78%')
+
+Helpers the tests use:
+  expectOdds(expected) in test/odds.ts
+    percentages() toEqual [expected]
 
 ```
 
 ## VIEW-7: Names are shown as what they stand for, down to what's written
 
-In an assertion and in a helper call line, a name is shown as what it
-stands for, where that's written in the project's files:
+In a step, a name is shown as what it stands for, where that's written in
+the test or helper the step is in:
 
-- A name declared with `const` inside the test, or inside a helper, is
-  shown as what it's set to.
-- A helper's parameter is shown as the argument the call that reached the
-  helper gives it, or as its default when the call gives none.
+- A name declared with `const` is shown as what it's set to, unless that
+  holds a call, `await` or `new`: a value only known when the tests run,
+  like `const page = await open('/projects')`, keeps its name, so each use
+  doesn't read as a new call.
 - A name taken apart from one of these, like `const [a, b] = pair` or a
   parameter `{ a, b }`, and a part like `row.odds` or `pair[0]`, is shown
   as that part, when what it's taken from is a list or object written out.
 - A `for … of` loop over a list written out as `[…]`, or a `.forEach` on
-  one, has its assertions and helper calls shown once for each element, in
-  order, with the loop's name for the element shown as that element.
+  one, has its steps shown once for each element, in order, with the
+  loop's name for the element shown as that element.
 
 What a name is shown as has its own names shown the same way, until only
-what's written is left. A value only known when the tests run, like a
-call's result, is shown as the expression written, never worked out. A
-name stays as written when what it would be shown as is longer than 80
-characters, when it's a parameter of a test with a table (VIEW-3 shows the
-cases), or when it's declared some other way, like with `let` or outside
-the test. A loop over anything but a list written out is shown once, with
-its names as written. Where what's shown in a name's place would read
-differently beside what's around it, it's put in parentheses. So these
-files:
+what's written is left. A name stays as written when what it would be
+shown as is longer than 80 characters, when it's a parameter of a test
+with a table (VIEW-3 shows the cases), or when it's declared some other
+way, like with `let` or outside the test. A `const` shown as what it's set
+to has no step of its own. Where what's shown in a name's place would read
+differently beside what's around it, it's put in parentheses. So this test:
 
 ```ts
-// test/checks.ts
-export function checkSum(a: number, b: number, sum = a + b) {
-  const total = add(a, b)
-  expect(total).toBe(sum)
-}
-
-// test/add.test.ts
 it('[ADD-1] adds small numbers', () => {
+  const page = open()
   for (const [a, b] of [[1, 2], [3, 4]]) {
-    checkSum(a, b)
+    const sum = a + b
+    page.enter(a, b)
+    expect(page.total()).toBe(sum)
   }
 })
 ```
 
-show as:
+shows as:
 
 ```
 ADD-1: Adding two numbers
   adds small numbers
-    checkSum(1, 2)
-      add(1, 2) toBe 1 + 2
-    checkSum(3, 4)
-      add(3, 4) toBe 3 + 4
+    const page = open()
+    page.enter(1, 2)
+    page.total() toBe 1 + 2
+    page.enter(3, 4)
+    page.total() toBe 3 + 4
+
+```
+
+## VIEW-8: Every step of a test is shown
+
+Under each test, every statement in its body is shown, in the order
+written, indented four spaces: an assertion as VIEW-2 says, and any other
+statement as written, without a `;` at either end, with every run of
+whitespace made one space, comments left out, and names shown as VIEW-7
+says, like `await page.go('/projects?tech=Vue')` or
+`const link = first.address()`. A statement that makes assertions in a
+function written inside it, like
+`await vi.waitFor(() => expect(x).toBe(1))`, shows as those assertions. A
+loop, `if` or other statement that holds others shows the part before them,
+like `for (const tag of allTags())`, then them indented two more spaces,
+unless VIEW-7 shows the loop once for each element. A helper declared
+inside the test is no step. So the steps that make an assertion mean
+something, like opening a page or going back, are never left out.
+
+## VIEW-9: Setup outside the tests is shown
+
+After the criteria, under `Set up outside the tests:`, each test file with
+a test the view shows comes by path, indented two spaces, then the
+statements it runs outside any test, indented four spaces, in the order
+written: everything at its top level or directly inside a `describe`,
+other than imports, type declarations, helpers and the `describe` and test
+calls themselves, like `vi.mock(…)`, `beforeEach(…)`, `setUpPage()` or
+`const OUTSIDE = 9`. Each statement is shown line by line as written, with
+its first line's indent taken off every line and blank lines left out.
+An empty line ends each file. A file with no such statement isn't listed,
+and with none to list there's no such section. So a test file that starts:
+
+```ts
+import { add } from '../src/add.js'
+
+vi.mock(import('../src/add.js'), () => ({
+  add: (a: number, b: number) => a + b,
+}))
+
+describe('[ADD-1] adding', () => {
+  beforeEach(() => reset())
+  it('adds', () => { … })
+})
+```
+
+shows, after the criteria, as:
+
+```
+Set up outside the tests:
+  test/add.test.ts
+    vi.mock(import('../src/add.js'), () => ({
+      add: (a: number, b: number) => a + b,
+    }))
+    beforeEach(() => reset())
 
 ```
 
@@ -217,7 +276,7 @@ The view starts with `What the tests check:` and an empty line. Then come
 the criteria at the end that VIEW-4 shows, in the order the criteria files
 give them, each as a block: `ID: title`, then every test that names it (test files by path,
 each from top to bottom), indented two spaces, and under each test its
-assertions in the order written, indented four spaces. An empty line ends
+steps (VIEW-8). An empty line ends
 each block. A test that names two criteria is under both.
 
 An assertion is shown as the value checked, then `not`, `resolves` or
@@ -242,7 +301,8 @@ is shown as:
 ```
 ADD-1: Adding two numbers
   adding > handles negatives
-    add(-2, -3) toBe -5
+    const sum = add(-2, -3)
+    sum toBe -5
     add(2, 3) not toBe 6
     addLater('x', 1) rejects toThrow 'not a number'
 
@@ -252,7 +312,7 @@ ADD-1: Adding two numbers
 
 A test written as `it.each(table)` or `test.each(table)`, where the table is
 an array written in the call, is shown once, with its name as written, and
-under it, before its assertions, one line for every element of the array,
+under it, before its steps, one line for every element of the array,
 however many there are:
 `case ` and the element as written, indented four spaces. So
 `it.each([[1, 2, 3], [2, 2, 4]])('[ADD-1] adds %i and %i', …)` shows
@@ -282,8 +342,9 @@ The view reads the test files with TypeScript's type checker, using the
 `tsconfig.json` nearest above each test file inside the project, or, with
 none, settings under which JavaScript files are read too and `./add.js`
 finds `add.ts`. When an assertion checks the result of a call to a function
-or method declared in the project's own files, however it's declared (with
-`function`, as an arrow function set to a `const`, or in a class or object), not in `node_modules` or TypeScript's
+or method declared in the project's own files outside the test paths,
+however it's declared (with `function`, as an arrow function set to a
+`const`, or in a class or object), not in `node_modules` or TypeScript's
 own libraries, the view looks at the properties of the call's type, after
 awaiting a promise, that are declared in the project's own files and that
 aren't methods or functions.
