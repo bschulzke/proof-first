@@ -183,6 +183,17 @@ describe('the settings file', () => {
     for (const path of ['src/add.js', 'package.json', 'package-lock.json', 'src/vite-env.d.ts', 'src/config.ts']) expect(isProtected(config, path), path).toBe(false)
   })
 
+  it('[SET-5] protects the runner files in a Vitest project that has no runner config yet', async () => {
+    const p = project({
+      'package.json': JSON.stringify({ name: 'app', type: 'module', devDependencies: { vitest: '^3.2.0' } }, null, 2) + '\n',
+      'package-lock.json': '{"lockfileVersion": 3}\n',
+    })
+    expect((await runInit(p.dir, '--approver', pubFile(), '--ref', REF)).code).toBe(0)
+    const config = parseConfig(read(p.dir, SETTINGS))
+    for (const path of ['vitest.config.ts', 'vite.config.ts', 'vitest.setup.ts', 'src/setupTests.ts']) expect(isProtected(config, path), path).toBe(true)
+    expect(isProtected(config, 'package.json')).toBe(false)
+  })
+
   it('[SET-1] keeps the test command exactly as given', async () => {
     const p = project()
     const command = `npm test --  --reporter=junit\t--outputFile="$PROOF_FIRST_JUNIT" && echo 'done' `
