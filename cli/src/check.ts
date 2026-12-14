@@ -1,17 +1,17 @@
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, relative, resolve, sep, isAbsolute } from 'node:path'
+import { join, posix, relative, resolve, sep, isAbsolute } from 'node:path'
 import { approvalHash, approvalTrailer } from './approval.js'
 import { CONFIG_FILE, ConfigError, isExempt, isProtected, parseConfig } from './config.js'
 import { CriteriaError, parseCriteria } from './criteria.js'
 import { GitError, Repo, cleanEnv, run, type TreeEntry } from './git.js'
 import { checkGreen, checkStillRunning } from './green.js'
 import { JUnitError, parseJUnit } from './junit.js'
-import { checkMutation } from './mutation.js'
+import { ACCEPTED_FILE, checkMutation, parseAccepted, survivors, type Survivor } from './mutation.js'
 import { checkRed } from './red.js'
 import { checkTrace } from './trace.js'
-import type { CheckName, CheckReport, Criterion, Finding, Gate, ProofConfig, SourceFile, TestResult } from './types.js'
+import type { CheckName, CheckReport, Criterion, Finding, Gate, MutationResult, ProofConfig, SourceFile, TestResult } from './types.js'
 
 /** Thrown when the check can't run at all, such as a missing ref or unreadable settings. */
 export class CheckError extends Error {
@@ -145,7 +145,7 @@ async function check(options: CheckOptions): Promise<CheckReport> {
 
     if (!config.mutation) skip('mutation', "Mutation testing isn't set up in the settings")
     else {
-      const mutation = await runMutation(repo, config.mutation, head, changed, join(work, 'mutation'))
+      const mutation = await runMutation(repo, config, head, changed, join(work, 'mutation'))
       findings.push(...mutation.findings)
       if (mutation.skipped) skip('mutation', 'No file changed between base and head appears in the mutation report')
     }
@@ -386,37 +386,44 @@ class TestRunner {
   }
 }
 
-async function runMutation(repo: Repo, mutation: NonNullable<ProofConfig['mutation']>, head: string, changed: string[], dir: string) {
+/** MUT-1 to MUT-3: runs mutation testing on a fresh copy of a commit and scores the changed files, leaving out the gaps accepted there. */
+export async function runMutation(
+  repo: Repo,
+  config: ProofConfig,
+  head: string,
+  changed: string[],
+  dir: string,
+): Promise<MutationResult & { survivors: Survivor[] }> {
+  const mutation = config.mutation!
+  const failed = (message: string) => ({ findings: [{ rule: 'MUT-1', message }], skipped: false, score: null, survivors: [] })
+  const accepted = await repo.file(head, posix.join(config.criteria, ACCEPTED_FILE))
+  const gaps = accepted === null ? [] : parseAccepted(accepted.toString('utf8'))
+  if (gaps === null) return failed(`${posix.join(config.criteria, ACCEPTED_FILE)} isn't a list of {"file", "mutator", "code", "replacement"}`)
   const copy = join(dir, 'repo')
   await mkdir(copy, { recursive: true })
   await repo.copy(head, copy)
   const reportPath = resolve(copy, mutation.report)
   const inside = relative(copy, reportPath)
   if (inside === '' || inside.startsWith('..') || isAbsolute(inside) || !reportPath.startsWith(copy + sep)) {
-    return { findings: [{ rule: 'MUT-1', message: `The mutation report path ${mutation.report} isn't inside the project` }], skipped: false }
+    return failed(`The mutation report path ${mutation.report} isn't inside the project`)
   }
   // Only a report the command writes counts, never one committed to the repository.
   await rm(reportPath, { force: true, recursive: true })
   const ran = await shell(mutation.command, copy, cleanEnv())
-  if (ran.timedOut) {
-    return { findings: [{ rule: 'MUT-1', message: `Mutation testing was stopped after ${COMMAND_TIMEOUT_MS / 60000} minutes` }], skipped: false }
-  }
+  if (ran.timedOut) return failed(`Mutation testing was stopped after ${COMMAND_TIMEOUT_MS / 60000} minutes`)
   let text: string
   try {
     text = await readFile(reportPath, 'utf8')
   } catch {
-    return {
-      findings: [{ rule: 'MUT-1', message: `The mutation command wrote no report at ${mutation.report} (exit code ${ran.code})${tail(ran.output)}` }],
-      skipped: false,
-    }
+    return failed(`The mutation command wrote no report at ${mutation.report} (exit code ${ran.code})${tail(ran.output)}`)
   }
   let json: unknown
   try {
     json = JSON.parse(text)
   } catch {
-    return { findings: [{ rule: 'MUT-1', message: `The mutation report at ${mutation.report} isn't JSON` }], skipped: false }
+    return failed(`The mutation report at ${mutation.report} isn't JSON`)
   }
-  return checkMutation(json, changed, mutation.threshold)
+  return { ...checkMutation(json, changed, mutation.threshold, gaps), survivors: survivors(json, changed) }
 }
 
 interface ShellResult {
