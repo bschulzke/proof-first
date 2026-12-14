@@ -179,45 +179,62 @@ When mutation testing (IMPL-5) gives a score below the threshold, and only
 then, one test-writer session runs after the reviewer, at the top of the
 working tree. Its task lists each mutant in the changed files that
 survived (Survived or NoCoverage), as
-`<file>:<line> <mutator> → <replacement>`, and asks for tests that catch
-them, with any criteria they need. The code is done, so the implementer
-doesn't run again, and any file outside the protected files that the
-session adds, changes or removes is put back as it was before the
-session and named. A score at or above the threshold, a MUT-2 finding,
-or a missing or unreadable report starts no repair round. There is never
-a second one.
+`<file>:<line> <mutator>: <code> → <replacement>`, where `<code>` is the
+code the mutant changes, and asks for tests that catch them, with any
+criteria they need. The code is done, so the implementer doesn't run
+again, and any file outside the protected files that the session adds,
+changes or removes is put back as it was before the session and named. A
+score at or above the threshold, a MUT-2 finding, or a missing or
+unreadable report starts no repair round. Only this first round runs on
+its own; any later test-writer pass runs because the developer asked for
+it (REPAIR-4).
 
 For example, with a threshold of 80, 3 mutants caught and
-`src/add.js:2 ArithmeticOperator → a - b` surviving, the score is 75% and
-the session's task names that mutant.
+`src/add.js:2 ArithmeticOperator: a + b → a - b` surviving, the score is
+75% and the session's task names that mutant.
 
-## REPAIR-2: Mutation testing runs once more on the repaired tests
+## REPAIR-2: Mutation testing runs again on the repaired tests
 
-After the repair session, the tests run on a copy of the working tree's
-files and mutation testing runs once more, both as before. proof-first
-prints each test that fails, `Tests passing: <passed> of <total>`,
-`Mutation score after repair: <score>% (threshold <threshold>%)`, and,
-under `Accepted gaps:`, each mutant that still survives, in the form
-REPAIR-1 gives. It writes those same mutants to
-`accepted-mutants.json` at the top of the criteria folder, as a list of
-`{"file", "line", "mutator", "replacement"}`, replacing what was there.
-With none surviving, the list is empty and there's no `Accepted gaps:`
-heading.
+After a repair or revision session, the tests run on a copy of the
+working tree's files and mutation testing runs again, both as before.
+proof-first prints each test that fails, `Tests passing: <passed> of <total>`,
+`Mutation score after repair: <score>% (threshold <threshold>%)`, under
+`Surviving mutants:` each mutant that still survives, in the form REPAIR-1
+gives, and what the tests check, as VIEW-1 says, counting changes from the
+approval commit instead of the start.
 
-## REPAIR-3: The repaired tests come back for approval
+## REPAIR-3: At or above the threshold, the repaired tests come back for approval
 
-Then proof-first prints what the tests check, as VIEW-1 says, counting
-changes from the approval commit instead of the start, and the
-approval command for the protected files as they are in the working tree,
-and asks `What next?` with the choices `Approve` and `Quit`, `Quit`
-highlighted at first. Cancelling it, or having no terminal, is the same as
-`Quit`. `Approve` makes a signed commit on top of `HEAD` as SIGN-1 says,
-except that it holds only the protected files, so the implementer's code
-stays out of it, uncommitted. `Quit` makes no commit and prints the hint
-QUIT-1 gives.
+When the score after repair is at or above the threshold, proof-first
+writes the surviving mutants to `accepted-mutants.json` at the top of the
+criteria folder, as a list of `{"file", "mutator", "code", "replacement"}`,
+replacing what was there, prints the approval command for the protected
+files as they are then, and asks `What next?` with the choices `Approve`
+and `Quit`, `Quit` highlighted at first. Cancelling it, or having no
+terminal, is the same as `Quit`. `Approve` makes a signed commit on top of
+`HEAD` as SIGN-1 says, except that it holds only the protected files, so
+the implementer's code stays out of it, uncommitted. `Quit` makes no
+commit and prints the hint QUIT-1 gives.
 
-After `Approve`, it exits 0 when every test passes, no protected file was
-put back, every gate passes and the review finds no security problem, and
-1 otherwise. After `Quit`, it exits 1, because the repaired tests aren't
-approved.
+## REPAIR-4: Below the threshold, proof-first asks what to do
 
+When the score after repair is still below the threshold, proof-first
+writes no `accepted-mutants.json` and prints no approval command. It asks
+`What next?` with the choices `Accept as gaps`, `Request a revision` and
+`Quit`, `Quit` highlighted at first. Cancelling it, or having no terminal,
+is the same as `Quit`.
+
+- `Accept as gaps` writes the surviving mutants to `accepted-mutants.json`
+  as REPAIR-3 says, then makes the signed commit `Approve` makes there.
+- `Request a revision` opens the editor for a note, as REVISE-1 says. With
+  a note, one test-writer session runs with the note and the surviving
+  mutants in its task, then REPAIR-2 and REPAIR-3 or REPAIR-4 follow
+  again. With no note, it asks `What next?` again.
+- `Quit` makes no commit and changes nothing more.
+
+## REPAIR-5: How a repair ends
+
+After a signed commit (REPAIR-3 or REPAIR-4), proof-first exits 0 when
+every test passes, no protected file was put back, every gate passes and
+the review finds no security problem, and 1 otherwise. After `Quit`, it
+exits 1, because the repaired tests aren't approved.
