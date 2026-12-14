@@ -113,7 +113,7 @@ describe('the reviewer after the implementer', () => {
     await cli(p.dir, ['implement'])
     const skill = skillOrNull('reviewer')
     expect(skill).not.toBeNull()
-    for (const other of ['test-writer', 'cheater', 'implementer'] as const) expect(skill).not.toBe(skillOrNull(other))
+    for (const other of ['test-writer', 'implementer'] as const) expect(skill).not.toBe(skillOrNull(other))
     expect(fake.calls().find((c) => c.role === 'reviewer')!.prompt).toContain(skill!)
   })
 

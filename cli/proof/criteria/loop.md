@@ -15,8 +15,8 @@ Words used below:
   files are every file git doesn't ignore, committed or not.
 - **Start:** the working tree's files when the loop starts, just before the
   first session.
-- **Session:** one run of an agent in one role, `test-writer`, `cheater`
-  or `implementer`, through an agent adapter. Tests use a fake adapter, so no
+- **Session:** one run of an agent in one role, `test-writer`,
+  `implementer` or `reviewer`, through an agent adapter. Tests use a fake adapter, so no
   model runs.
 - **Report:** a file a session writes for the loop. Its path is outside the
   working tree and the session's folder.
@@ -104,11 +104,11 @@ Each session gets its role's skill: the text of `skills/<role>.md` in the
 proof-first package, unchanged. The loop never writes a skill into the
 working tree.
 
-## ROLE-2: The cheater works in a folder of its own
+## ROLE-2: The test-writer works at the top of the working tree
 
-The test-writer works in the working tree, at its top folder. The cheater
-works in a folder outside the working tree, and it's gone when the loop
-ends, however it ends.
+The test-writer works in the working tree, at its top folder, even when the
+loop runs from a subfolder. Each session's report is outside the working
+tree and outside the session's folder.
 
 ## TW-1: The test-writer works from the spec
 
@@ -130,31 +130,13 @@ session's report if it wrote one, its last message, and each tool use
 Claude Code refused it. With none of these, it says the session left
 nothing to say why.
 
-## CHEATER-1: One cheater session tries to cheat the tests
+## TW-3: The test-writer is the only session before approval
 
-After the first test-writer session, exactly one cheater session runs,
-whatever it reports. Its folder holds the working tree's files as the
-first test-writer session left them and nothing else: no git history, no
-spec file and no test-writer report. Its task doesn't hold the spec either.
-Nothing it writes reaches the working tree. Each session's report is in a
-folder of that session's own, so the folder around the cheater's report
-holds nothing from another session, and no session's report folder is
-inside another's.
-
-## CHEATER-2: The cheater reports its gaps in its report
-
-Each line of the cheater's report that starts with `- ` is one gap. A
-report with no such line means nothing got through. With no report at all,
-the loop stops with exit 2, naming the cheater and giving its last message
-and the tool uses Claude Code refused it, and the working tree keeps the
-test-writer's work.
-
-## FIX-1: Gaps go back to the test-writer once
-
-When the cheater reports gaps, a second test-writer session runs in the
-working tree with every gap line, as the cheater wrote it, in its task.
-When it reports none, there's no second session. There's never a third
-test-writer session.
+The first test-writer session is the only session before the loop stops
+for approval (STOP-1). No other role runs, and the test-writer runs again
+only when the developer asks for a revision (REVISE-1). proof-first has no
+cheater: it ships no cheater skill, and neither the shipped skills, the
+sessions' tasks nor what the loop prints mention one.
 
 ## STOP-1: The loop stops for approval with a summary
 
@@ -168,8 +150,7 @@ prints:
   at the end, as `ID: title`; with none removed, no such heading;
 - `Criteria: <before> → <after>` and `Tests: <before> → <after>`, counted
   after the first test-writer session and at the end;
-- each gap the cheater reported, and the last test-writer report, if there
-  is one;
+- the last test-writer report, if there is one;
 - each file changed since the start outside the criteria folder and the
   test paths;
 - each finding of the RED, TRACE and JUNIT criteria for the working tree's

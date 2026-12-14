@@ -136,9 +136,13 @@ describe('the settings file', () => {
       tests: { paths: ['test/'], command: 'node test/run.mjs' },
       red: { failureTypes: ['AssertionError'], stubMarker: 'proof-first: not implemented' },
       protectedPaths: [
+        '**/.stryker.conf.*',
+        '**/.stryker.config.*',
         '**/jest.config.*',
         '**/jest.setup.*',
         '**/setupTests.*',
+        '**/stryker.conf.*',
+        '**/stryker.config.*',
         '**/vite.config.*',
         '**/vitest.config.*',
         '**/vitest.setup.*',
@@ -179,6 +183,8 @@ describe('the settings file', () => {
       'vitest.setup.ts',
       'jest.setup.js',
       'src/setupTests.ts',
+      'stryker.config.mjs',
+      'web/.stryker.conf.json',
     ]
     for (const path of runnerFiles) expect(isProtected(config, path), path).toBe(true)
     for (const path of ['src/add.js', 'package.json', 'package-lock.json', 'src/vite-env.d.ts', 'src/config.ts']) expect(isProtected(config, path), path).toBe(false)
@@ -249,6 +255,32 @@ describe('the Vitest default', () => {
 
   it('[SET-3] refuses a Vitest project without package-lock.json, naming --test-command', async () => {
     await expectRefused(vitestProject('devDependencies', false).dir, ['--approver', pubFile(), '--ref', REF], '--test-command')
+  })
+
+  const mutationFor = async (p: ReturnType<typeof project>, args: string[] = ['--approver', pubFile(), '--ref', REF]) => {
+    expect((await runInit(p.dir, ...args)).code).toBe(0)
+    return parseConfig(read(p.dir, SETTINGS)).mutation
+  }
+
+  it.each(['devDependencies', 'dependencies'] as const)('[SET-7] gives vitest in %s mutation testing with StrykerJS, its Vitest runner and its JSON report, threshold 80', async (where) => {
+    const mutation = await mutationFor(vitestProject(where))
+    expect(mutation).not.toBeNull()
+    expect(mutation!.report).toBe('reports/mutation/mutation.json')
+    expect(mutation!.threshold).toBe(80)
+    expect(mutation!.command).toMatch(/^npm ci && /)
+    expect(mutation!.command).toContain('@stryker-mutator/vitest-runner')
+    expect(mutation!.command).toMatch(/stryker run/)
+    expect(mutation!.command).toMatch(/--reporters[ =]\S*json/)
+  })
+
+  it('[SET-7] sets mutation testing in a Vitest project even when a test command is given', async () => {
+    const mutation = await mutationFor(vitestProject(), goodArgs())
+    expect(mutation).not.toBeNull()
+    expect(mutation!.threshold).toBe(80)
+  })
+
+  it('[SET-7] leaves mutation testing off in a project without Vitest', async () => {
+    expect(await mutationFor(project(), goodArgs())).toBeNull()
   })
 
   it('[SET-3] keeps a test command that is given, even in a Vitest project', async () => {

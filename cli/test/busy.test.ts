@@ -10,7 +10,7 @@ import { main } from '../src/cli.js'
 import { processIo } from '../src/terminal.js'
 import type { AgentAdapter, ProcessStreams } from '../src/types.js'
 import { fakeClaude, fakeDeps } from './helpers/claude.js'
-import { type Play, fakeAgent, fakeTerminal, firstTestWriter, gapsFound, fixingTestWriter, loopProject, loopWith, nothingFound, specFile, tempDir } from './helpers/loop.js'
+import { type Play, fakeAgent, fakeTerminal, firstTestWriter, loopProject, loopWith, specFile, tempDir } from './helpers/loop.js'
 
 const SPIN = [...'⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏']
 
@@ -208,7 +208,7 @@ describe('the spinner', () => {
     const written: string[] = []
     for (let i = 0; i < 30; i++) {
       vi.advanceTimersByTime(37 + ((i * 53) % 700))
-      const text = `[cheater] line ${i} of the session`
+      const text = `[test-writer] line ${i} of the session`
       written.push(text)
       if (i % 3 === 0) t.io.stdout(`${text}\n`)
       else t.io.stderr(`${text}\n`)
@@ -313,10 +313,10 @@ describe('the spinner in the loop', () => {
     const t = fakeTerminal()
     const seen: boolean[] = []
     const on = () => t.spinner.on()
-    const fake = fakeAgent({ 'test-writer': [noting(on, seen, firstTestWriter), noting(on, seen, fixingTestWriter)], cheater: [noting(on, seen, gapsFound)] })
+    const fake = fakeAgent({ 'test-writer': [noting(on, seen, firstTestWriter)] })
     const ran = await loopWith(fake.agent, p.dir, specFile(), t.terminal)
     expect(ran.code).toBe(0)
-    expect(seen).toEqual([true, true, true])
+    expect(seen).toEqual([true])
     expect(t.spinner.on()).toBe(false)
     expect(t.spinner.events.filter((e) => e.kind === 'start').length).toBeGreaterThan(0)
   })
@@ -325,7 +325,7 @@ describe('the spinner in the loop', () => {
     const p = loopProject()
     const t = fakeTerminal()
     const seen: boolean[] = []
-    const fake = fakeAgent({ 'test-writer': [noting(() => t.spinner.on(), seen)], cheater: [nothingFound] })
+    const fake = fakeAgent({ 'test-writer': [noting(() => t.spinner.on(), seen)] })
     const ran = await loopWith(fake.agent, p.dir, specFile(), t.terminal)
     expect(ran.code).toBe(2)
     expect(seen).toEqual([true])

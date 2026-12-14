@@ -123,7 +123,7 @@ describe('running with no command', () => {
     expect(ran.code).toBe(0)
     expect(t.asked).toEqual(['What next?'])
     expect(editor.calls()).toHaveLength(1)
-    expect(claude.calls().map((c) => c.role)).toEqual(['test-writer', 'cheater'])
+    expect(claude.calls().map((c) => c.role)).toEqual(['test-writer'])
     expect(filesIn(p.dir)['proof/criteria/add.md']).toBe(CRITERIA)
     expect(ran.stdout).toMatch(/^git commit -S --trailer "Proof-Approved: [0-9a-f]{64}"$/m)
   })

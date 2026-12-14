@@ -20,9 +20,7 @@ import {
   filesIn,
   firstTestWriter,
   fixingTestWriter,
-  gapsFound,
   loopProject,
-  nothingFound,
   skillOrNull,
   specFile,
   SPEC,
@@ -79,11 +77,16 @@ function signedByApprover(p: Project, ref = 'HEAD'): boolean {
   }
 }
 
+/** A test-writer that writes ADD-1, then ADD-2 beside it. */
+const firstAndFixing: Play = (dir, session) => {
+  firstTestWriter(dir, session)
+  fixingTestWriter(dir, session)
+}
+
 /** The usual sessions, plus an implementer that plays as given. */
 function agentWith(implementer?: Play, more: Partial<Record<Role, Play[]>> = {}): Fake {
   return fakeAgent({
-    'test-writer': [firstTestWriter, fixingTestWriter, ...(more['test-writer'] ?? [])],
-    cheater: more.cheater ?? [gapsFound],
+    'test-writer': [firstAndFixing, ...(more['test-writer'] ?? [])],
     ...(implementer ? { implementer: [implementer] } : {}),
     ...(more.reviewer ? { reviewer: more.reviewer } : {}),
   })
@@ -186,7 +189,7 @@ describe('the What next? question', () => {
 describe('the What next? question with findings', () => {
   it('[PICK-1] without a terminal, a summary with findings still exits 1, with the hint', async () => {
     const p = signingProject()
-    const ran = await pick(p, fakeAgent({ 'test-writer': [passingTestWriter], cheater: [nothingFound] }).agent, null)
+    const ran = await pick(p, fakeAgent({ 'test-writer': [passingTestWriter]}).agent, null)
     expect(ran.stdout).toContain('[RED-1]')
     expect(ran.stdout).toContain('proof-first implement')
     expect(ran.code).toBe(1)
@@ -194,7 +197,7 @@ describe('the What next? question with findings', () => {
 
   it('[PICK-1] cancelling with findings exits 1, as Quit does', async () => {
     const p = signingProject()
-    const ran = await pick(p, fakeAgent({ 'test-writer': [passingTestWriter], cheater: [nothingFound] }).agent, [null])
+    const ran = await pick(p, fakeAgent({ 'test-writer': [passingTestWriter]}).agent, [null])
     expect(whatNext(ran)).toHaveLength(1)
     expect(ran.after).toContain('proof-first implement')
     expect(ran.code).toBe(1)
@@ -210,7 +213,7 @@ describe('Quit', () => {
     const ran = await pick(p, fake.agent, ['Quit'])
     expect(commitsSince(p, start)).toEqual([])
     expect(p.git('ls-files', '--stage')).toBe(index)
-    expect(fake.roles()).toEqual(['test-writer', 'cheater', 'test-writer'])
+    expect(fake.roles()).toEqual(['test-writer'])
     const hash = /Proof-Approved: ([0-9a-f]{64})/.exec(ran.stdout)?.[1]
     expect(hash).toBeDefined()
     expect(ran.after).toContain(approvalLine(hash!))
@@ -220,7 +223,7 @@ describe('Quit', () => {
 
   it('[QUIT-1] exits 1 when the summary has findings, still with the hint', async () => {
     const p = signingProject()
-    const fake = fakeAgent({ 'test-writer': [passingTestWriter], cheater: [nothingFound] })
+    const fake = fakeAgent({ 'test-writer': [passingTestWriter]})
     const ran = await pick(p, fake.agent, ['Quit'])
     expect(ran.stdout).toContain('[RED-1]')
     expect(ran.after).toContain('proof-first implement')
@@ -273,7 +276,7 @@ describe('Approve', () => {
       firstTestWriter(dir, undefined as never)
       execFileSync('rm', [join(dir, 'test/old.mjs')])
     }
-    await pick(p, fakeAgent({ 'test-writer': [removing], cheater: [nothingFound] }).agent, ['Approve'])
+    await pick(p, fakeAgent({ 'test-writer': [removing]}).agent, ['Approve'])
     expect(commitsSince(p, start)).toHaveLength(1)
     expect(Object.keys(filesAt(p, 'HEAD'))).not.toContain('test/old.mjs')
     expect(p.git('status', '--porcelain=v1', '--untracked-files=all')).toBe('')
@@ -470,13 +473,13 @@ describe('Request a revision', () => {
     expect(calls[0]!.stdio).toEqual(mine)
   })
 
-  it('[REVISE-1] runs one test-writer session with the spec and the note exactly as written, and no cheater', async () => {
+  it('[REVISE-1] runs one test-writer session with the spec and the note exactly as written', async () => {
     const p = signingProject()
     fakeEditor({ above: 'Add a criterion for zero.\n', below: 'Keep ADD-1 as it is.\n' })
     const fake = agentWith(undefined, { 'test-writer': [revisingTestWriter] })
     await pick(p, fake.agent, ['Request a revision', 'Quit'])
-    expect(fake.roles()).toEqual(['test-writer', 'cheater', 'test-writer', 'test-writer'])
-    const revision = fake.seen[3]!.session
+    expect(fake.roles()).toEqual(['test-writer', 'test-writer'])
+    const revision = fake.seen[1]!.session
     expect(revision.dir).toBe(p.dir)
     expect(revision.task).toContain(SPEC)
     expect(revision.task).toContain('Add a criterion for zero.\n\nKeep ADD-1 as it is.\n')
@@ -497,7 +500,7 @@ describe('Request a revision', () => {
   it('[REVISE-1] the summary after a revision still counts from the start', async () => {
     const p = signingProject()
     fakeEditor({ above: 'Add a criterion for zero.\n' })
-    const ran = await pick(p, agentWith(undefined, { 'test-writer': [revisingTestWriter] }).agent, ['Request a revision', 'Quit'])
+    const ran = await pick(p, fakeAgent({ 'test-writer': [firstTestWriter, revisingTestWriter] }).agent, ['Request a revision', 'Quit'])
     expect(whatNext(ran)).toHaveLength(2)
     const between = ran.stdout.slice(ran.picks[0]!.at, ran.picks[1]!.at)
     expect(between).toContain('ADD-1: Adding two numbers')
@@ -510,7 +513,7 @@ describe('Request a revision', () => {
     const fake = agentWith(undefined, { 'test-writer': [revisingTestWriter] })
     const ran = await pick(p, fake.agent, ['Request a revision', 'Quit'])
     expect(whatNext(ran)).toHaveLength(2)
-    expect(fake.roles()).toEqual(['test-writer', 'cheater', 'test-writer'])
+    expect(fake.roles()).toEqual(['test-writer'])
   })
 
   it('[REVISE-1] an editor that exits with an error runs no session and asks again', async () => {
@@ -519,7 +522,7 @@ describe('Request a revision', () => {
     const fake = agentWith(undefined, { 'test-writer': [revisingTestWriter] })
     const ran = await pick(p, fake.agent, ['Request a revision', 'Quit'])
     expect(whatNext(ran)).toHaveLength(2)
-    expect(fake.roles()).toEqual(['test-writer', 'cheater', 'test-writer'])
+    expect(fake.roles()).toEqual(['test-writer'])
   })
 
   it('[REVISE-1] can be asked for again, one test-writer session each time', async () => {
@@ -528,7 +531,7 @@ describe('Request a revision', () => {
     const fake = agentWith(undefined, { 'test-writer': [revisingTestWriter, revisingTestWriter] })
     const ran = await pick(p, fake.agent, ['Request a revision', 'Request a revision', 'Quit'])
     expect(whatNext(ran)).toHaveLength(3)
-    expect(fake.roles()).toEqual(['test-writer', 'cheater', 'test-writer', 'test-writer', 'test-writer'])
+    expect(fake.roles()).toEqual(['test-writer', 'test-writer', 'test-writer'])
   })
 
   it("[REVISE-1] the note's file is gone once the session has run", async () => {
@@ -604,14 +607,13 @@ describe('the implementer after Approve', () => {
       expect(text).toMatch(/report/i)
     }
     expect(skill).not.toBe(skillOrNull('test-writer'))
-    expect(skill).not.toBe(skillOrNull('cheater'))
   })
 
-  it('[IMPL-2][REV-1] no test-writer or cheater runs after it, only the reviewer', async () => {
+  it('[IMPL-2][REV-1] no test-writer runs after it, only the reviewer', async () => {
     const p = signingProject()
     const fake = agentWith(implementsAdd)
     await pick(p, fake.agent, ['Approve'])
-    expect(fake.roles()).toEqual(['test-writer', 'cheater', 'test-writer', 'implementer', 'reviewer'])
+    expect(fake.roles()).toEqual(['test-writer', 'implementer', 'reviewer'])
   })
 
   it('[IMPL-3] exits 0 and says every test passes when the implementer makes them pass', async () => {
