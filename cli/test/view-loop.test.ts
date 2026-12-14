@@ -5,7 +5,7 @@
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { CRITERIA, runner } from './helpers/fixture.js'
+import { CRITERIA, RUNNER, STUB, runner } from './helpers/fixture.js'
 import { type Play, fakeAgent, firstTestWriter, gapsFound, loopProject, loopWith, nothingFound, specFile, usualAgent, writeIn } from './helpers/loop.js'
 
 const ADD_2 = '\n## ADD-2: Adding a positive and a negative\n\n2 plus -3 is -1.\n'
@@ -56,11 +56,11 @@ describe('the view in the loop', () => {
       [
         'What the tests check:',
         '',
-        'ADD-1: Adding two numbers',
+        'ADD-1: Adding two numbers (new)',
         '  adds negatives',
         '    add(-2, -3) toBe -5',
         '',
-        'ADD-2: Adding a positive and a negative',
+        'ADD-2: Adding a positive and a negative (new)',
         '  adds a positive and a negative',
         '    add(2, -3) toBe -1',
         '',
@@ -113,7 +113,7 @@ describe('the view in the loop', () => {
     expect(ran.stdout).not.toContain('Findings:')
     const view = viewIn(ran.stdout)
     expect(view).toContain('    ⚠ add(1, 1) toBeDefined (checks almost nothing)\n')
-    expect(view).toContain('ADD-2: Adding a positive and a negative\n  ⚠ No test names this criterion.\n')
+    expect(view).toContain('ADD-2: Adding a positive and a negative (new)\n  ⚠ No test names this criterion.\n')
   })
 
   it("[VIEW-1] shows only the working tree's files: not ones git ignores, nor ones a session removed", async () => {
@@ -129,6 +129,13 @@ describe('the view in the loop', () => {
     expect(view).toContain('  adds negatives\n')
     expect(view).not.toContain('Z5L')
     expect(view).not.toContain('Y4K')
+  })
+
+  it('[VIEW-4] shows only the criteria that changed since the last commit', async () => {
+    const p = loopProject({ files: { 'src/add.js': STUB, 'proof/criteria/add.md': CRITERIA, 'test/run.mjs': RUNNER, 'test/add.test.ts': vitestFile(NEGATIVES) } })
+    const ran = await loopWith(fakeAgent({ 'test-writer': [fixingWithVitest], cheater: [nothingFound] }).agent, p.dir, specFile())
+    expect(ran.code).toBe(0)
+    expect(viewIn(ran.stdout)).toBe(['What the tests check:', '', 'ADD-2: Adding a positive and a negative (new)', '  adds a positive and a negative', '    add(2, -3) toBe -1', '', ''].join('\n'))
   })
 
   it('[VIEW-1] is not built by a session', async () => {

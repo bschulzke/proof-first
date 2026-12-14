@@ -15,7 +15,7 @@ import { CONFIG_FILE, ConfigError, matches, parseConfig } from './config.js'
 import { Repo, cleanEnv, run } from './git.js'
 import { checkRed } from './red.js'
 import { checkTrace } from './trace.js'
-import { testView } from './view.js'
+import { testView, type Before } from './view.js'
 import { PERMISSION_MODES, type AgentAdapter, type Criterion, type Finding, type PermissionMode, type ProofConfig, type Role, type Session, type SessionEnd } from './types.js'
 
 export interface LoopOptions extends Io {
@@ -116,7 +116,7 @@ export async function runLoop(options: LoopOptions): Promise<number> {
 
     // STOP-1
     options.stderr('proof-first: running the tests on a copy of the working tree…\n')
-    const summary = await summarize({ repo: snapshots.repo, config, start, first, last, gaps, lastReport })
+    const summary = await summarize({ repo: snapshots.repo, root, config, start, first, last, gaps, lastReport })
     options.stdout(summary.text)
     code = summary.findings === 0 ? 0 : 1
     return code
@@ -336,6 +336,8 @@ function where(config: ProofConfig): string {
 
 interface SummaryInput {
   repo: Repo
+  /** The developer's repository, whose last commit the view compares with (VIEW-4). */
+  root: string
   config: ProofConfig
   start: string
   first: string
@@ -385,19 +387,28 @@ async function summarize(input: SummaryInput): Promise<{ text: string; findings:
   if (findings.length > 0) lines.push('Findings:', ...findings.map((f) => `[${f.rule}] ${f.message}`), '')
 
   // VIEW-1: what the tests check, read from a copy of the working tree's files. Its flags aren't findings.
-  lines.push(...(await viewOf(repo, config, last, 'criteria' in atLast ? atLast.criteria : [])).trimEnd().split('\n'), '')
+  lines.push(...(await viewOf(repo, config, last, 'criteria' in atLast ? atLast.criteria : [], input.root)).trimEnd().split('\n'), '')
 
   lines.push('To approve, read the criteria and tests, then commit them with:', approveCommand(await hashWithRules(repo.dir, last, start)))
   return { text: lines.join('\n') + '\n', findings: findings.length }
 }
 
-async function viewOf(repo: Repo, config: ProofConfig, commit: string, criteria: Criterion[]): Promise<string> {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), 'proof-first-view-')))
+/** What the tests check in a snapshot, compared with the last commit of the developer's repository (VIEW-1, VIEW-4). */
+async function viewOf(repo: Repo, config: ProofConfig, commit: string, criteria: Criterion[], root: string): Promise<string> {
+  const work = await realpath(await mkdtemp(join(tmpdir(), 'proof-first-view-')))
   try {
-    await repo.copy(commit, dir)
-    return testView(dir, config, criteria)
+    await repo.copy(commit, join(work, 'now'))
+    const mine = new Repo(root)
+    const head = await mine.resolve('HEAD')
+    let before: Before = { dir: null, criteria: [] }
+    if (head !== null) {
+      await mine.copy(head, join(work, 'before'))
+      const was = await readCriteria(mine, config, head)
+      before = { dir: join(work, 'before'), criteria: 'criteria' in was ? was.criteria : [] }
+    }
+    return testView(join(work, 'now'), config, criteria, before)
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(work, { recursive: true, force: true })
   }
 }
 
@@ -426,6 +437,31 @@ export async function approve(argv: string[], io: Io): Promise<number> {
     work = await mkdtemp(join(tmpdir(), 'proof-first-approve-'))
     const snapshots = await Snapshots.create(work, root)
     io.stdout(`${approveCommand(await protectedHash(snapshots.repo, await snapshots.take(), config)).trimStart()}\n`)
+    return 0
+  } catch (error) {
+    io.stderr(`proof-first: ${error instanceof Stop ? error.message : error instanceof Error ? error.stack ?? error.message : String(error)}\n`)
+    return 2
+  } finally {
+    if (work) await rm(work, { recursive: true, force: true })
+  }
+}
+
+/** REVIEW-1: "proof-first review" prints what the tests check in the working tree, and changes nothing. */
+export async function review(argv: string[], io: Io): Promise<number> {
+  if (argv.length > 0) {
+    io.stderr(`proof-first: review takes no arguments, not "${argv[0]}".\n`)
+    return 2
+  }
+  let work: string | null = null
+  try {
+    const root = await repoRoot(io.cwd)
+    const config = await readSettings(root)
+    work = await mkdtemp(join(tmpdir(), 'proof-first-review-'))
+    const snapshots = await Snapshots.create(work, root)
+    const now = await snapshots.take()
+    const criteria = await readCriteria(snapshots.repo, config, now)
+    if ('error' in criteria) throw new Stop(`The criteria can't be read: ${criteria.error.message}`)
+    io.stdout(await viewOf(snapshots.repo, config, now, criteria.criteria, root))
     return 0
   } catch (error) {
     io.stderr(`proof-first: ${error instanceof Stop ? error.message : error instanceof Error ? error.stack ?? error.message : String(error)}\n`)
