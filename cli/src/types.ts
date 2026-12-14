@@ -81,7 +81,7 @@ export interface MutationResult {
 }
 
 /** The roles the loop runs as agent sessions. */
-export type Role = 'test-writer' | 'cheater'
+export type Role = 'test-writer' | 'cheater' | 'implementer'
 
 /** Claude Code's permission modes (PERM-1). */
 export const PERMISSION_MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan'] as const

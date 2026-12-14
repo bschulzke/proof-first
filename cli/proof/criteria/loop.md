@@ -1,9 +1,10 @@
-# The loop, first slice
+# The loop
 
 These are the criteria for the command that turns a spec into criteria and
-failing tests for the developer to approve. This slice stops at approval:
-implementation and review come later. The loop works in the developer's
-working tree and leaves branches and commits to them. Each `##` heading is
+failing tests for the developer to approve. What happens at approval, and
+the implementer after it, is in `implement.md`. The loop works in the
+developer's working tree and leaves branches and commits to them, apart
+from the approval commit the developer asks for (SIGN-1). Each `##` heading is
 one criterion: its ID, then what must be true. Each test names the
 criterion it proves, like `[LOOP-1]`.
 
@@ -14,8 +15,8 @@ Words used below:
   files are every file git doesn't ignore, committed or not.
 - **Start:** the working tree's files when the loop starts, just before the
   first session.
-- **Session:** one run of an agent in one role, `test-writer` or
-  `cheater`, through an agent adapter. Tests use a fake adapter, so no
+- **Session:** one run of an agent in one role, `test-writer`, `cheater`
+  or `implementer`, through an agent adapter. Tests use a fake adapter, so no
   model runs.
 - **Report:** a file a session writes for the loop. Its path is outside the
   working tree and the session's folder.
@@ -41,9 +42,10 @@ other than `--spec` and `--permission-mode` (PERM-1) is refused naming it.
 After the loop, whether it reached approval or stopped, `HEAD`, the
 current branch, every branch and tag, the index, the stash, the
 repository's git settings and the list of worktrees are as they were. The
-loop makes no commit and stages nothing. Only the working tree's files
-change, through the test-writer's sessions, and changes the developer had
-there at the start stay as they were unless a session changed them.
+loop makes no commit and stages nothing, except the approval commit when
+the developer picks `Approve` (SIGN-1). Only the working tree's files
+change, through the sessions, and changes the developer had there at the
+start stay as they were unless a session changed them.
 
 ## TREE-1: A working tree with changes gets a warning first
 
@@ -180,7 +182,8 @@ prints:
   it, a note that the commit must hold the protected files exactly as they
   are in the working tree, and that `--trailer` needs git 2.32 or newer.
 
-It exits 0 with no findings and 1 with findings.
+Then it asks what to do next (PICK-1). When the developer quits, it exits
+0 with no findings and 1 with findings.
 
 ## ADAPT-1: The loop runs sessions with Claude Code
 

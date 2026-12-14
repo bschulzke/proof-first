@@ -16,6 +16,8 @@ import { CONFIG, CRITERIA, RUNNER, STUB, createFixture, type Fixture, runner, se
 
 export const SKILLS = join(dirname(fileURLToPath(import.meta.url)), '../../skills')
 export const skill = (role: Role) => readFileSync(join(SKILLS, `${role}.md`), 'utf8')
+/** A role's skill, or null when the package has none for it yet. */
+export const skillOrNull = (role: Role): string | null => (existsSync(join(SKILLS, `${role}.md`)) ? skill(role) : null)
 
 export const SPEC = 'Add two numbers.\n\nadd(a, b) returns their sum, negatives included.  \n'
 
@@ -111,7 +113,7 @@ export interface Fake {
  */
 export function fakeAgent(plays: Partial<Record<Role, Play[]>> = {}): Fake {
   const seen: Seen[] = []
-  const used: Record<Role, number> = { 'test-writer': 0, cheater: 0 }
+  const used: Record<Role, number> = { 'test-writer': 0, cheater: 0, implementer: 0 }
   const agent: AgentAdapter = {
     async run(session) {
       seen.push({ session: { ...session }, files: filesIn(session.dir), hasGit: existsSync(join(session.dir, '.git')), branch: branchOf(session.dir) })
