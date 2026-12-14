@@ -586,6 +586,19 @@ describe('tests that stop running after approval', () => {
     expect(missing.some((m) => m.includes('[ADD-1] adds two numbers'))).toBe(false)
   })
 
+  it('[GREEN-2] names a test that stopped running even when another test also fails at head', async () => {
+    const report = await check(
+      make({
+        files: { 'test/run.mjs': EXCLUDING_RUNNER, 'runner.json': '{"exclude": []}\n' },
+        implementation: 'export function add(a, b) {\n  return 4\n}\n',
+        after: { 'runner.json': '{"exclude": ["[ADD-1] adds negatives"]}\n' },
+      }),
+    )
+    expect(rules(report.findings)).toEqual(['GREEN-1', 'GREEN-2'])
+    expect(about(report.findings, 'GREEN-2')).toHaveLength(1)
+    expect(about(report.findings, 'GREEN-2')[0]).toContain('[ADD-1] adds negatives')
+  })
+
   it('[GREEN-2] a test that still runs at head but is skipped is a GREEN-1 finding, not GREEN-2', async () => {
     const skipping = EXCLUDING_RUNNER.replace(
       "out.push('<testcase name=\"' + esc(name) + '\"/>')",
