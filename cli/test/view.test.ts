@@ -114,6 +114,24 @@ function block(text: string, id: string): string[] {
   return lines.slice(start, end === -1 ? undefined : end)
 }
 
+/** The lines of a section after its heading, up to the next heading or the end, without the empty lines that end it, or null when there's none. */
+function section(text: string, heading: string): string[] | null {
+  const lines = text.split('\n')
+  const start = lines.indexOf(heading)
+  if (start === -1) return null
+  const rest = lines.slice(start + 1)
+  const next = rest.findIndex((l) => l !== '' && !l.startsWith(' '))
+  const body = next === -1 ? rest : rest.slice(0, next)
+  while (body.length > 0 && body[body.length - 1] === '') body.pop()
+  return body
+}
+
+/** The lines of the "Helpers the tests use:" section, or null when there's none. */
+const helpers = (text: string) => section(text, 'Helpers the tests use:')
+
+/** The lines of the "Set up outside the tests:" section, or null when there's none. */
+const setup = (text: string) => section(text, 'Set up outside the tests:')
+
 /** The lines of the "Results no test checks:" section after its heading, or null when there's none. */
 function results(text: string): string[] | null {
   const lines = text.split('\n')
@@ -145,7 +163,8 @@ describe('the view', () => {
         '',
         'ADD-1: Adding two numbers',
         '  adding > handles negatives',
-        '    add(-2, -3) toBe -5',
+        '    const sum = add(-2, -3)',
+        '    sum toBe -5',
         '    add(2, 3) not toBe 6',
         "    addLater('x', 1) rejects toThrow 'not a number'",
         '',
@@ -261,7 +280,7 @@ it('adds [ADD-1] in the middle', () => {
     ])
   })
 
-  it('[VIEW-2] shows a const declared in the test as what it is set to, on either side', () => {
+  it('[VIEW-7] shows a const set to a written value as that value on either side, and keeps the name of one set to a call, with its line', () => {
     const text = addView({
       'test/add.test.ts': addTest(`const OUTSIDE = 9
 
@@ -274,10 +293,17 @@ it('[ADD-1] with names', () => {
 })
 `),
     })
-    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  with names', '    add(2, 3) toBe 5', '    add(other, OUTSIDE) toBe 13'])
+    expect(block(text, 'ADD-1')).toEqual([
+      'ADD-1: Adding two numbers',
+      '  with names',
+      '    const sum = add(2, 3)',
+      '    let other = 4',
+      '    sum toBe 5',
+      '    add(other, OUTSIDE) toBe 13',
+    ])
   })
 
-  it('[VIEW-2] shows a property of a const as a property of what it is set to', () => {
+  it('[VIEW-7] keeps the name of a const set to a call when a property of it is checked', () => {
     const text = parseView({
       'test/parse.test.ts': parseTest(`it('[P-1] totals', () => {
   const r = parse('a: 1')
@@ -285,7 +311,7 @@ it('[ADD-1] with names', () => {
 })
 `),
     })
-    expect(block(text, 'P-1')).toEqual(['P-1: Parsing a line', '  totals', "    parse('a: 1').total toBe 1"])
+    expect(block(text, 'P-1')).toEqual(['P-1: Parsing a line', '  totals', "    const r = parse('a: 1')", '    r.total toBe 1'])
   })
 
   it('[VIEW-2] shows a const used inside a call in an assertion as what it is set to', () => {
@@ -318,7 +344,7 @@ it('[ADD-1] with names', () => {
     ])
   })
 
-  it('[VIEW-5] shows the assertions of functions in the same file that the test calls, as written there, under the call', () => {
+  it('[VIEW-5] shows a call to a helper in the same file as a step, and the helpers it reaches once, after the criteria', () => {
     const text = addView({
       'test/add.test.ts': addTest(`function checkSum(a: number, b: number, sum: number) {
   expect(add(a, b)).toBe(sum)
@@ -338,7 +364,16 @@ it('[ADD-1] through helpers', () => {
 })
 `),
     })
-    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  through helpers', '    checkSum(2, 3, 5)', '      add(2, 3) toBe 5', '      add(3, 2) toBe add(2, 3)'])
+    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  through helpers', '    checkSum(2, 3, 5)'])
+    expect(helpers(text)).toEqual([
+      '  checkSum(a, b, sum) in test/add.test.ts',
+      '    add(a, b) toBe sum',
+      '    checkOrder(a, b)',
+      '',
+      '  checkOrder(a, b) in test/add.test.ts',
+      '    add(b, a) toBe add(a, b)',
+    ])
+    expect(text).not.toContain('notCalled')
   })
 
   it('[VIEW-5] counts helpers set to a const, as arrow functions or function expressions', () => {
@@ -360,14 +395,17 @@ it('[ADD-1] through const helpers', () => {
 })
 `),
     })
-    expect(block(text, 'ADD-1')).toEqual([
-      'ADD-1: Adding two numbers',
-      '  through const helpers',
-      '    checkSum(2, 3, 5)',
-      '      add(2, 3) toBe 5',
-      '      add(3, 2) toBe add(2, 3)',
-      '    short(7)',
-      '      add(7, 0) toBe 7',
+    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  through const helpers', '    checkSum(2, 3, 5)', '    short(7)'])
+    expect(helpers(text)).toEqual([
+      '  checkSum(a, b, sum) in test/add.test.ts',
+      '    add(a, b) toBe sum',
+      '    checkOrder(a, b)',
+      '',
+      '  checkOrder(a, b) in test/add.test.ts',
+      '    add(b, a) toBe add(a, b)',
+      '',
+      '  short(n) in test/add.test.ts',
+      '    add(n, 0) toBe n',
     ])
   })
 
@@ -477,10 +515,25 @@ it('[DICE-1] counts d6 dice', async () => {
       },
       { criteria: DICE_CRITERIA },
     )
-    expect(text).toBe(['What the tests check:', '', 'DICE-1: Any number of each standard die', '  counts d6 dice', "    expectOdds('2.78%')", "      percentages() toEqual ['2.78%']", '', ''].join('\n'))
+    expect(text).toBe(
+      [
+        'What the tests check:',
+        '',
+        'DICE-1: Any number of each standard die',
+        '  counts d6 dice',
+        '    await fill({ d6: 2 })',
+        "    await expectOdds('2.78%')",
+        '',
+        'Helpers the tests use:',
+        '  expectOdds(expected) in test/odds.ts',
+        '    percentages() toEqual [expected]',
+        '',
+        '',
+      ].join('\n'),
+    )
   })
 
-  it('[VIEW-5] follows helpers through other helpers and files, flattening them under the call the test makes, in the order written', () => {
+  it('[VIEW-5] lists every helper reached through other helpers and files, by path, each with its own steps', () => {
     const text = addView({
       'test/checks.ts': `import { expect } from 'vitest'
 import { add } from '../src/add.js'
@@ -513,10 +566,16 @@ it('[ADD-1] imported', () => {
       '  imported',
       '    add(1, 1) toBe 2',
       '    checkSum(4, 2, 6)',
-      '      add(4, 2) toBe 6',
-      '      add(2, 4) toBe add(4, 2)',
-      '      add(6, 0) toBe 6',
       '    add(0, 0) toBe 0',
+    ])
+    expect(helpers(text)).toEqual([
+      '  checkSum(a, b, sum) in test/checks.ts',
+      '    add(a, b) toBe sum',
+      '    checkOrder(a, b)',
+      '    add(sum, 0) toBe sum',
+      '',
+      '  checkOrder(a, b) in test/order.ts',
+      '    add(b, a) toBe add(a, b)',
     ])
   })
 
@@ -538,10 +597,11 @@ it('[ADD-1] with names', () => {
 })
 `),
     })
-    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  with names', '    checkSum(40, 2, 42)', '      add(40, 2) toBe 42'])
+    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  with names', '    checkSum(40, 2, 42)'])
+    expect(helpers(text)).toEqual(['  checkSum(a, b, sum) in test/checks.ts', '    add(a, b) toBe sum'])
   })
 
-  it('[VIEW-5] follows methods of objects and classes, and helpers called from a callback in the test', () => {
+  it('[VIEW-5] names methods after their object or class, and follows helpers called from a callback in the test', () => {
     const text = addView({
       'test/checks.ts': `import { expect } from 'vitest'
 import { add } from '../src/add.js'
@@ -570,13 +630,18 @@ it('[ADD-1] by methods', () => {
       'ADD-1: Adding two numbers',
       '  by methods',
       '    odds.same(5)',
-      '      add(5, 0) toBe 5',
       '    new Checker().swap(1, 2)',
-      '      add(1, 2) toBe add(2, 1)',
+    ])
+    expect(helpers(text)).toEqual([
+      '  odds.same(n) in test/checks.ts',
+      '    add(n, 0) toBe n',
+      '',
+      '  Checker.swap(a, b) in test/checks.ts',
+      '    add(a, b) toBe add(b, a)',
     ])
   })
 
-  it('[VIEW-5] shows no line for a call that reaches no assertion, and adds nothing for a helper reached again from inside itself', () => {
+  it('[VIEW-5] lists no helper that reaches no assertion, and lists a helper that calls itself once', () => {
     const text = addView({
       'test/checks.ts': `import { expect } from 'vitest'
 import { add } from '../src/add.js'
@@ -598,10 +663,11 @@ it('[ADD-1] recursive', () => {
 })
 `),
     })
-    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  recursive', '    down(3)', '      add(3, 3) toBe 2 * 3'])
+    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  recursive', '    prepare(1)', '    down(3)'])
+    expect(helpers(text)).toEqual(['  down(n) in test/checks.ts', '    add(n, n) toBe 2 * n', '    if (n > 0)', '      down(n - 1)'])
   })
 
-  it('[VIEW-5] flags a weak assertion reached through a helper in another file, and does not flag a test whose only assertions are there', () => {
+  it('[VIEW-5] flags a weak assertion in a helper where the helper is listed, and does not flag a test whose only assertions are there', () => {
     const text = addView({
       'test/checks.ts': `import { expect } from 'vitest'
 
@@ -616,7 +682,8 @@ it('[ADD-1] loose', () => {
 })
 `),
     })
-    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  loose', '    loosely(add(1, 1))', '      ⚠ add(1, 1) toBeTruthy (checks almost nothing)'])
+    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  loose', '    loosely(add(1, 1))'])
+    expect(helpers(text)).toEqual(['  loosely(n) in test/checks.ts', '    ⚠ n toBeTruthy (checks almost nothing)'])
   })
 
   it('[VIEW-5] does not follow functions in node_modules', () => {
@@ -635,7 +702,8 @@ it('[ADD-1] by a package', () => {
 })
 `),
     })
-    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  ⚠ by a package (no assertion)'])
+    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  ⚠ by a package (no assertion)', '    checkIt(add(1, 1))'])
+    expect(helpers(text)).toBeNull()
   })
 })
 
@@ -646,17 +714,24 @@ import { add } from '../src/add.js'
 
   it('[VIEW-7] shows the example exactly as the criterion gives it', () => {
     const text = addView({
-      'test/checks.ts': `${CHECKS}
-export function checkSum(a: number, b: number, sum = a + b) {
-  const total = add(a, b)
-  expect(total).toBe(sum)
+      'test/page.ts': `export function open() {
+  let total = 0
+  return {
+    enter(a: number, b: number) {
+      total = a + b
+    },
+    total: () => total,
+  }
 }
 `,
-      'test/add.test.ts': addTest(`import { checkSum } from './checks.js'
+      'test/add.test.ts': addTest(`import { open } from './page.js'
 
 it('[ADD-1] adds small numbers', () => {
+  const page = open()
   for (const [a, b] of [[1, 2], [3, 4]]) {
-    checkSum(a, b)
+    const sum = a + b
+    page.enter(a, b)
+    expect(page.total()).toBe(sum)
   }
 })
 `),
@@ -664,14 +739,53 @@ it('[ADD-1] adds small numbers', () => {
     expect(block(text, 'ADD-1')).toEqual([
       'ADD-1: Adding two numbers',
       '  adds small numbers',
-      '    checkSum(1, 2)',
-      '      add(1, 2) toBe 1 + 2',
-      '    checkSum(3, 4)',
-      '      add(3, 4) toBe 3 + 4',
+      '    const page = open()',
+      '    page.enter(1, 2)',
+      '    page.total() toBe 1 + 2',
+      '    page.enter(3, 4)',
+      '    page.total() toBe 3 + 4',
     ])
   })
 
-  it('[VIEW-7] fills parameters through helpers that call helpers, with the same name meaning different things at each level', () => {
+  it('[VIEW-7] keeps the name of a const set to an awaited call or a new object, so each use does not read as a new call', () => {
+    const text = addView({
+      'test/page.ts': `export class Counter {
+  n = 0
+  bump() {
+    this.n++
+  }
+}
+
+export async function open(path: string) {
+  return { path, shown: () => [path] }
+}
+`,
+      'test/add.test.ts': addTest(`import { Counter, open } from './page.js'
+
+it('[ADD-1] one page', async () => {
+  const page = await open('/projects')
+  const counter = new Counter()
+  counter.bump()
+  expect(page.shown()).toEqual(['/projects'])
+  expect(page.path).toBe('/projects')
+  expect(counter.n).toBe(1)
+})
+`),
+    })
+    expect(block(text, 'ADD-1')).toEqual([
+      'ADD-1: Adding two numbers',
+      '  one page',
+      "    const page = await open('/projects')",
+      '    const counter = new Counter()',
+      '    counter.bump()',
+      "    page.shown() toEqual ['/projects']",
+      "    page.path toBe '/projects'",
+      '    counter.n toBe 1',
+    ])
+    expect(text).not.toContain("(await open('/projects'))")
+  })
+
+  it('[VIEW-7] shows a helper with its parameters as names, and its own consts set to written values as those values', () => {
     const text = addView({
       'test/checks.ts': `${CHECKS}
 export function outer(n: number) {
@@ -691,7 +805,14 @@ it('[ADD-1] nested', () => {
 })
 `),
     })
-    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  nested', '    outer(4)', '      add(4 + 1, 0) toBe 4 + 1'])
+    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  nested', '    outer(4)'])
+    expect(helpers(text)).toEqual([
+      '  outer(n) in test/checks.ts',
+      '    inner(n + 1)',
+      '',
+      '  inner(a) in test/checks.ts',
+      '    add(a, 0) toBe a',
+    ])
   })
 
   it('[VIEW-7] takes apart a list or object written out, as a const or a parameter', () => {
@@ -710,7 +831,8 @@ it('[ADD-1] parts', () => {
 })
 `),
     })
-    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  parts', '    add(5, 6) toBe 11', '    check({ a: 1, b: 2 }, [3])', '      add(1, 2) toBe 3'])
+    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  parts', '    add(5, 6) toBe 11', '    check({ a: 1, b: 2 }, [3])'])
+    expect(helpers(text)).toEqual(['  check({ a, b }, [sum]) in test/checks.ts', '    add(a, b) toBe sum'])
   })
 
   it('[VIEW-7] shows a property or element of an object or list written out as its value', () => {
@@ -733,10 +855,11 @@ it('[ADD-1] rows', () => {
 })
 `),
     })
-    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  rows', '    add(7, 8) toBe 15', '    checkRows([{ a: 1, b: 2, sum: 3 }])', '      add(1, 2) toBe 3'])
+    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  rows', '    add(7, 8) toBe 15', '    checkRows([{ a: 1, b: 2, sum: 3 }])'])
+    expect(helpers(text)).toEqual(['  checkRows(rows) in test/checks.ts', '    for (const row of rows)', '      add(row.a, row.b) toBe row.sum'])
   })
 
-  it('[VIEW-7] repeats a loop over a list written out, in a helper too, and shows any other loop once with its names', () => {
+  it('[VIEW-7] repeats a loop over a list written out, and shows any other loop once, with its first line and its names', () => {
     const text = addView({
       'test/checks.ts': `${CHECKS}
 export function checkAll(pairs: number[][]) {
@@ -762,13 +885,13 @@ it('[ADD-1] loops', () => {
       'ADD-1: Adding two numbers',
       '  loops',
       '    checkAll([[1, 2], [3, 4]])',
-      '      add(1, 2) toBe add(2, 1)',
-      '      add(3, 4) toBe add(4, 3)',
-      '    add(n, 0) toBe n',
+      '    for (const n of numbers())',
+      '      add(n, 0) toBe n',
     ])
+    expect(helpers(text)).toEqual(['  checkAll(pairs) in test/checks.ts', '    add(a, b) toBe add(b, a)'])
   })
 
-  it('[VIEW-7] shows a value only known when the tests run as written, and puts what would read differently in parentheses', () => {
+  it('[VIEW-7] keeps the name of a value only known when the tests run, and puts what would read differently in parentheses', () => {
     const text = addView({
       'test/add.test.ts': addTest(`it('[ADD-1] written', () => {
   const a = 2
@@ -783,7 +906,8 @@ it('[ADD-1] loops', () => {
     expect(block(text, 'ADD-1')).toEqual([
       'ADD-1: Adding two numbers',
       '  written',
-      '    add(2, 2 + 1) toBe 5',
+      '    const sum = add(2, 2 + 1)',
+      '    sum toBe 5',
       '    (2 + 1) * 2 toBe 6',
       '    -(2 + 1) toBe -3',
     ])
@@ -819,6 +943,8 @@ it.each([[1], [2]])('[ADD-1] table %i', (n) => {
     expect(block(text, 'ADD-1')).toEqual([
       'ADD-1: Adding two numbers',
       '  kept',
+      `    const long = '${long}'`,
+      '    let changing = 1',
       `    find(${y}) toBe ${y}`,
       '    find(long) toBe long',
       '    add(changing, outside) toBe 8',
@@ -826,8 +952,8 @@ it.each([[1], [2]])('[ADD-1] table %i', (n) => {
       '    case [1]',
       '    case [2]',
       '    checkOne(n)',
-      '      add(n, 0) toBe n',
     ])
+    expect(helpers(text)).toEqual(['  checkOne(n) in test/checks.ts', '    add(n, 0) toBe n'])
   })
 })
 
@@ -1002,8 +1128,8 @@ it('[ADD-1] mixed', () => {
       '    add(1, 2) toBe 3',
       '    ⚠ add(2, 2) toBeDefined (checks almost nothing)',
       '    loosely(add(3, 3))',
-      '      ⚠ add(3, 3) toBeTruthy (checks almost nothing)',
     ])
+    expect(helpers(text)).toEqual(['  loosely(n) in test/add.test.ts', '    ⚠ n toBeTruthy (checks almost nothing)'])
   })
 
   it('[FLAG-2] flags a test with no assertion, counting expect.assertions and an expect with no matcher as none', () => {
@@ -1033,10 +1159,16 @@ it('[ADD-1] helper without', () => {
     expect(block(text, 'ADD-1')).toEqual([
       'ADD-1: Adding two numbers',
       '  ⚠ calls only (no assertion)',
+      '    add(1, 2)',
       '  ⚠ counts only (no assertion)',
+      '    expect.assertions(1)',
+      '    add(1, 2)',
       '  ⚠ no matcher (no assertion)',
+      '    expect(add(1, 2))',
       '  ⚠ helper without (no assertion)',
+      '    helperWithout(add(1, 2))',
     ])
+    expect(helpers(text)).toBeNull()
   })
 
   it('[FLAG-2] does not flag a test whose assertions are in a helper it calls', () => {
@@ -1050,7 +1182,8 @@ it('[ADD-1] by helper', () => {
 })
 `),
     })
-    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  by helper', '    check(1, 1, 2)', '      add(1, 1) toBe 2'])
+    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  by helper', '    check(1, 1, 2)'])
+    expect(helpers(text)).toEqual(['  check(a, b, sum) in test/add.test.ts', '    add(a, b) toBe sum'])
   })
 })
 
@@ -1286,5 +1419,212 @@ test('[P-1] sums', () => {
     )
     expect(block(text, 'P-1')).toEqual(['P-1: Parsing a line', '  sums', '    total([1, 2]).sum toBe 3'])
     expect(results(text)).toEqual(['  ⚠ total(): count'])
+  })
+})
+
+describe('the steps of a test', () => {
+  it('[VIEW-8] shows every statement in order, as written, leaving out comments and semicolons, with loops and ifs over what they hold', () => {
+    const text = addView({
+      'test/page.ts': `export function open(path: string) {
+  return {
+    go: async (to: string) => {
+      void to
+    },
+    shown: () => [path],
+    ready: true,
+  }
+}
+`,
+      'test/add.test.ts': `import { expect, it, vi } from 'vitest'
+import { add } from '../src/add.js'
+import { open } from './page.js'
+
+it('[ADD-1] goes back', async () => {
+  const page = open('/projects')
+  // go somewhere else first
+  await page.go('/projects?tech=Vue');
+  const link =
+    page.shown()
+  await vi.waitFor(() => expect(page.shown()).toEqual(['/projects']))
+  if (page.ready) {
+    await page.go('/projects')
+  }
+  const check = (n: number) => expect(add(n, 0)).toBe(n)
+  check(1)
+  expect(link).toEqual(['/projects']) // the same as before
+})
+`,
+    })
+    expect(block(text, 'ADD-1')).toEqual([
+      'ADD-1: Adding two numbers',
+      '  goes back',
+      "    const page = open('/projects')",
+      "    await page.go('/projects?tech=Vue')",
+      '    const link = page.shown()',
+      "    page.shown() toEqual ['/projects']",
+      '    if (page.ready)',
+      "      await page.go('/projects')",
+      '    check(1)',
+      "    link toEqual ['/projects']",
+    ])
+    expect(helpers(text)).toEqual(['  check(n) in test/add.test.ts', '    add(n, 0) toBe n'])
+    expect(text).not.toContain('//')
+  })
+})
+
+describe('setup outside the tests', () => {
+  it('[VIEW-9] shows what each test file runs outside its tests, line by line, leaving out imports, types, helpers and the tests', () => {
+    const text = addView({
+      'test/add.test.ts': `import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { add } from '../src/add.js'
+
+type Pair = [number, number]
+
+vi.mock(import('../src/add.js'), async (importOriginal) => {
+  const actual = await importOriginal()
+
+  return { ...actual, extra: 1 }
+})
+
+const PAIRS: Pair[] = [[1, 2]]
+
+function reset() {
+  PAIRS.length = 1
+}
+
+describe('[ADD-1] adding', () => {
+  beforeEach(() => reset())
+
+  it('adds', () => {
+    expect(add(1, 2)).toBe(3)
+  })
+})
+`,
+      'test/zero.test.ts': addTest("it('[ADD-2] zero', async () => {\n  await expect(addLater(0, 0)).resolves.toBe(0)\n})\n"),
+      'test/skipped.test.ts': addTest("const SKIPPED = 1\n\nit.skip('[ADD-1] skipped', () => {\n  expect(add(SKIPPED, 0)).toBe(1)\n})\n"),
+    })
+    expect(setup(text)).toEqual([
+      '  test/add.test.ts',
+      "    vi.mock(import('../src/add.js'), async (importOriginal) => {",
+      '      const actual = await importOriginal()',
+      '      return { ...actual, extra: 1 }',
+      '    })',
+      '    const PAIRS: Pair[] = [[1, 2]]',
+      '    beforeEach(() => reset())',
+    ])
+    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  adding > adds', '    add(1, 2) toBe 3'])
+  })
+
+  it('[VIEW-9] comes after the criteria and before the helpers, which come before the results no test checks', () => {
+    const text = parseView({
+      'test/parse.test.ts': parseTest(`const INPUT = 'a: 1'
+
+function named(text: string) {
+  expect(parse(text).name).toBe('a')
+}
+
+it('[P-1] names', () => {
+  named(INPUT)
+})
+`),
+    })
+    expect(text).toBe(
+      [
+        'What the tests check:',
+        '',
+        'P-1: Parsing a line',
+        '  names',
+        '    named(INPUT)',
+        '',
+        'Set up outside the tests:',
+        '  test/parse.test.ts',
+        "    const INPUT = 'a: 1'",
+        '',
+        'Helpers the tests use:',
+        '  named(text) in test/parse.test.ts',
+        "    parse(text).name toBe 'a'",
+        '',
+        'Results no test checks:',
+        '  ⚠ parse(): total, warnings',
+        '',
+        '',
+      ].join('\n'),
+    )
+  })
+})
+
+describe('helpers shown once', () => {
+  it('[VIEW-5] lists a helper once however many tests call it, by the path of its file, then where it is declared', () => {
+    const text = addView({
+      'test/b-checks.ts': `import { expect } from 'vitest'
+import { add } from '../src/add.js'
+
+export function checkTwice(a: number) {
+  expect(add(a, a)).toBe(2 * a)
+}
+
+export function checkSum(a: number, b: number, sum: number) {
+  expect(add(a, b)).toBe(sum)
+}
+`,
+      'test/a-checks.ts': `import { expect } from 'vitest'
+import { add } from '../src/add.js'
+
+export function checkZero(n: number) {
+  expect(add(n, 0)).toBe(n)
+}
+`,
+      'test/add.test.ts': addTest(`import { checkZero } from './a-checks.js'
+import { checkSum, checkTwice } from './b-checks.js'
+
+it('[ADD-1] first', () => {
+  checkSum(1, 2, 3)
+  checkZero(0)
+})
+
+it('[ADD-1] second', () => {
+  checkSum(2, 2, 4)
+  checkSum(3, 3, 6)
+})
+
+it('[ADD-2] third', () => {
+  checkSum(5, 5, 10)
+  checkTwice(2)
+})
+`),
+    })
+    expect(block(text, 'ADD-1')).toEqual(['ADD-1: Adding two numbers', '  first', '    checkSum(1, 2, 3)', '    checkZero(0)', '  second', '    checkSum(2, 2, 4)', '    checkSum(3, 3, 6)'])
+    expect(block(text, 'ADD-2')).toEqual(['ADD-2: Adding later', '  third', '    checkSum(5, 5, 10)', '    checkTwice(2)'])
+    expect(helpers(text)).toEqual([
+      '  checkZero(n) in test/a-checks.ts',
+      '    add(n, 0) toBe n',
+      '',
+      '  checkTwice(a) in test/b-checks.ts',
+      '    add(a, a) toBe 2 * a',
+      '',
+      '  checkSum(a, b, sum) in test/b-checks.ts',
+      '    add(a, b) toBe sum',
+    ])
+  })
+})
+
+describe('results of the tests’ own helpers', () => {
+  it('[FLAG-3] does not flag the results of functions declared in the test paths', () => {
+    const text = parseView({
+      'test/fixtures.ts': `export function sample() {
+  return { text: 'a: 1', wrapper: { unmount: () => {} } }
+}
+`,
+      'test/parse.test.ts': parseTest(`import { sample } from './fixtures.js'
+
+it('[P-1] names', () => {
+  const made = sample()
+  expect(parse(made.text).name).toBe('a')
+  expect(sample().text).toBe('a: 1')
+  made.wrapper.unmount()
+})
+`),
+    })
+    expect(results(text)).toEqual(['  ⚠ parse(): total, warnings'])
   })
 })
