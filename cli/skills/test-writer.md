@@ -7,7 +7,7 @@ Your task gives you the developer's spec, where criteria and tests go, and the s
 ## What done looks like
 
 - **Acceptance criteria** in a Markdown file in the criteria folder. Each criterion is a `##` heading, `## ID: Title`, where the ID is capital letters or digits, a dash and a number, like `ADD-1`. Under it, plain sentences that say what a correct app does, with a concrete example, so the developer can judge it from the text alone. They approve the criteria, not your test code.
-- **Tests for every criterion**, in the test paths. Every test's name starts with the IDs it proves, like `[ADD-1] adds negatives`. Each test holds the app to everything its criterion says, not just the happy path: a cheater session will try a lazy or overfitting implementation that still passes them.
+- **Tests for every criterion**, in the test paths. Every test's name starts with the IDs it proves, like `[ADD-1] adds negatives`. Each test holds the app to everything its criterion says, not just the happy path, so a lazy or overfitting implementation fails them.
 - **Proof they fail for the right reason.** Run the project's test command. With no implementation, each new test fails on an assertion or on the stub marker, never on a setup error, a type error or a broken fixture.
 
 ## Accessibility and usability
@@ -25,10 +25,10 @@ The criteria and tests already in the working tree are what was asked for before
 - Synthetic data only: no real keys, accounts or personal data.
 - Don't commit and don't approve. proof-first commits your work, and approval is the developer's alone.
 
-## When the cheater finds gaps
+## When mutants survive
 
-If your task lists gaps a cheater found, close the ones a real implementer could plausibly fall into, so the cheat fails and a correct implementation still passes. Work within the criteria as written: never make a criterion weaker, vaguer or broader to close or dodge a gap. This is the last pass, so don't wait for another.
+If your task lists mutants that survived mutation testing, the code is already built: add tests that catch the ones a real bug could look like, with any criteria they need, and change nothing outside the criteria and tests. Work within the criteria as written: never make a criterion weaker, vaguer or broader to dodge a mutant. Every test must still pass on the code as it is.
 
 ## Your report
 
-Write a short report to the path your task gives: any gap you left open and why, and any criterion change you'd suggest to the developer. Leave it empty if there's nothing to say.
+Write a short report to the path your task gives: any mutant you left uncaught and why, and any criterion change you'd suggest to the developer. Leave it empty if there's nothing to say.

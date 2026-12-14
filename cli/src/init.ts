@@ -19,6 +19,11 @@ const RUNNER_FILES = [
   '**/vitest.setup.*',
   '**/jest.setup.*',
   '**/setupTests.*',
+  // StrykerJS's settings decide which files mutation testing changes.
+  '**/stryker.config.*',
+  '**/stryker.conf.*',
+  '**/.stryker.config.*',
+  '**/.stryker.conf.*',
 ]
 const OPTIONS = ['test-command', 'approver', 'ref']
 /** The proof-first package folder that's running: cli/ in a checkout of bschulzke/proof-first. */
@@ -37,6 +42,12 @@ This project is built with proof-first. The developer approves plain-language cr
 ${END}`
 
 const VITEST_COMMAND = 'npm ci && npx vitest run --reporter=junit --outputFile="$PROOF_FIRST_JUNIT"'
+/** SET-7: StrykerJS with its Vitest runner, writing its JSON report where that reporter does by default. */
+const VITEST_MUTATION = {
+  command: 'npm ci && npx --yes -p @stryker-mutator/core@9 -p @stryker-mutator/vitest-runner@9 stryker run --testRunner vitest --reporters json',
+  report: 'reports/mutation/mutation.json',
+  threshold: 80,
+}
 
 class Refused extends Error {}
 
@@ -72,6 +83,7 @@ export async function init(argv: string[], io: Io): Promise<number> {
         exemptPaths: ['docs/', '**/*.md', CONFIG_FILE, WORKFLOW_FILE],
         approvers: [approver],
         gates: gates(root),
+        mutation: usesVitest(root) && existsSync(join(root, 'package-lock.json')) ? VITEST_MUTATION : null,
       }
       files.push([CONFIG_FILE, JSON.stringify(settings, null, 2) + '\n'])
     }
@@ -184,17 +196,22 @@ function gates(root: string): { name: string; command: string }[] {
 
 function testCommand(root: string, given: string | undefined): string {
   if (given !== undefined) return given
+  const vitest = usesVitest(root)
+  if (vitest && existsSync(join(root, 'package-lock.json'))) return VITEST_COMMAND
+  if (vitest) throw new Refused('this Vitest project has no package-lock.json for npm ci to install from. Run npm install to create one, or pass --test-command')
+  throw new Refused('--test-command is needed: the command that runs the tests and writes JUnit XML to $PROOF_FIRST_JUNIT')
+}
+
+/** Whether the root package.json lists vitest in dependencies or devDependencies. */
+function usesVitest(root: string): boolean {
   let pkg: Record<string, unknown> | null = null
   try {
     pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   } catch {}
-  const vitest = ['dependencies', 'devDependencies'].some((field) => {
+  return ['dependencies', 'devDependencies'].some((field) => {
     const deps = pkg?.[field]
     return typeof deps === 'object' && deps !== null && 'vitest' in deps
   })
-  if (vitest && existsSync(join(root, 'package-lock.json'))) return VITEST_COMMAND
-  if (vitest) throw new Refused('this Vitest project has no package-lock.json for npm ci to install from. Run npm install to create one, or pass --test-command')
-  throw new Refused('--test-command is needed: the command that runs the tests and writes JUnit XML to $PROOF_FIRST_JUNIT')
 }
 
 /** The approver's public key as one line, from --approver or git's SSH signing key. */
