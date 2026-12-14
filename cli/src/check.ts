@@ -245,7 +245,7 @@ async function checkApproval(repo: Repo, config: ProofConfig, base: string, head
   return findings
 }
 
-function protectedEntries(entries: TreeEntry[], config: ProofConfig): Map<string, string> {
+export function protectedEntries(entries: TreeEntry[], config: ProofConfig): Map<string, string> {
   const map = new Map<string, string>()
   for (const entry of entries) {
     if (entry.type !== 'tree' && isProtected(config, entry.path)) map.set(entry.path, `${entry.mode} ${entry.sha}`)
@@ -271,7 +271,7 @@ const KEY_TYPES = new Set([
 ])
 
 /** Null when the commit is signed with an SSH key in approvers; otherwise why not. */
-async function verifySignature(repo: Repo, sha: string, approvers: string[], work: string): Promise<string | null> {
+export async function verifySignature(repo: Repo, sha: string, approvers: string[], work: string): Promise<string | null> {
   const raw = (await repo.text(['cat-file', 'commit', sha])).split('\n\n')[0] ?? ''
   if (!/^gpgsig /m.test(raw)) return "it isn't signed"
   if (!/^gpgsig -----BEGIN SSH SIGNATURE-----$/m.test(raw)) return "it isn't signed with an SSH key"
