@@ -110,10 +110,21 @@ export function matches(pattern: string, path: string): boolean {
   return new RegExp(`^${source}${isFolder ? '/.+' : ''}$`, 's').test(path)
 }
 
-/** GATE-1, CFG-2: the gates. Stub: only the default is written. */
+/** GATE-1, CFG-2: the gates, each only a name and a command, with no two names alike. */
 function gateList(value: unknown): Gate[] {
   if (value === undefined) return []
-  throw new Error('proof-first: not implemented')
+  const wrong = new ConfigError('The setting gates must be a list of objects, each with only a name and a command, both text, and no two with the same name')
+  if (!Array.isArray(value)) throw wrong
+  const names = new Set<string>()
+  return value.map((item: unknown) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) throw wrong
+    const { name, command, ...rest } = item as Raw
+    if (Object.keys(rest).length > 0) throw wrong
+    if (typeof name !== 'string' || name.trim() === '' || typeof command !== 'string' || command.trim() === '') throw wrong
+    if (names.has(name)) throw wrong
+    names.add(name)
+    return { name, command }
+  })
 }
 
 function section(value: unknown, name: string, top = false): Raw {

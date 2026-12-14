@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { claudeCode, type QueryFn } from './claude.js'
-import { hashWithRules, protectedEntries, protectedHash, readCriteria, testCommit, verifySignature } from './check.js'
+import { hashWithRules, protectedEntries, protectedHash, readCriteria, runGates, testCommit, verifySignature } from './check.js'
 import { approvalTrailer } from './approval.js'
 import type { Io } from './cli.js'
 import { CONFIG_FILE, ConfigError, isProtected, matches, parseConfig } from './config.js'
@@ -560,16 +560,26 @@ async function commitApproval(root: string, config: ProofConfig, hash: string, s
 
 function implementerTask(config: ProofConfig): string {
   const protectedPaths = [config.criteria, ...config.tests.paths, ...config.protectedPaths, CONFIG_FILE]
+  const gates = config.gates.map((g) => `  - ${g.name}: ${g.command}`)
   return [
-    'Build what the approved criteria describe, so that every approved test passes.',
+    'Build what the approved criteria describe, so that every approved test passes and every gate passes.',
     [
       `- Criteria folder: ${config.criteria}`,
       `- Test paths: ${config.tests.paths.join(', ')}`,
       `- Protected paths: ${protectedPaths.join(', ')}`,
       `- Stub marker: ${config.red.stubMarker}`,
       `- Test command: ${config.tests.command} (it writes JUnit XML to $PROOF_FIRST_JUNIT, which is set for you)`,
+      gates.length > 0 ? `- Gates, each a command that must exit 0 from the project's top folder:\n${gates.join('\n')}` : '- Gates: none',
     ].join('\n'),
     "Don't add, change or remove the protected files: they are what the developer approved, and proof-first puts back any you touch. If a test or criterion looks wrong, say so in your report instead of changing it.",
+  ].join('\n\n')
+}
+
+function reviewerTask(config: ProofConfig, diff: string): string {
+  return [
+    "Review this change for security and quality problems that the approved criteria don't cover. Report them; don't fix anything.",
+    `- Criteria folder: ${config.criteria}`,
+    `The change, from the approval commit to the working tree:\n\n${diff}`,
   ].join('\n\n')
 }
 
@@ -584,7 +594,7 @@ interface ImplementInput {
   io: Io
 }
 
-/** IMPL-2, IMPL-3: runs the implementer, puts back the protected files, runs the approved tests. Resolves to the exit code. */
+/** IMPL-2, IMPL-3, IMPL-4, REV-1, REV-2: runs the implementer, puts back the protected files, runs the approved tests and the gates, then the reviewer. Resolves to the exit code. */
 async function implementAndCheck(input: ImplementInput): Promise<number> {
   const { root, config, approval, sessions, snapshots, io } = input
   io.stderr('proof-first: the implementer is building it in the working tree…\n')
@@ -599,7 +609,8 @@ async function implementAndCheck(input: ImplementInput): Promise<number> {
   const restored = await putBack(root, config, approval, snapshots)
 
   io.stderr('proof-first: running the approved tests on a copy of the working tree…\n')
-  const outcome = await testCommit(snapshots.repo, config, await snapshots.take(), 'the working tree')
+  const tree = await snapshots.take()
+  const outcome = await testCommit(snapshots.repo, config, tree, 'the working tree')
   const lines: string[] = ['']
   if (restored.length > 0) {
     lines.push('Protected files the implementer touched, put back as approved:', ...restored.map((r) => `  ${r}`), '')
@@ -615,8 +626,45 @@ async function implementAndCheck(input: ImplementInput): Promise<number> {
     passing = failing.length === 0
   }
   if (report !== null && report.trim() !== '') lines.push('', "The implementer's report:", report.trimEnd())
-  io.stdout(lines.join('\n') + '\n')
-  return passing && restored.length === 0 ? 0 : 1
+
+  const work = await realpath(await mkdtemp(join(tmpdir(), 'proof-first-after-')))
+  try {
+    // IMPL-4: every gate, whatever the tests found.
+    if (config.gates.length > 0) io.stderr('proof-first: running the gates on a copy of the working tree…\n')
+    const gates = await runGates(snapshots.repo, config.gates, tree, join(work, 'gates'))
+    if (gates.length > 0) lines.push('', 'Gates that failed:', ...gates.map((g) => indent(g.message)))
+    if (!passing || restored.length > 0 || gates.length > 0) {
+      io.stdout(lines.join('\n') + '\n')
+      return 1
+    }
+
+    // REV-1: a reviewer reads the change in a throwaway copy.
+    io.stderr('proof-first: the reviewer is reading the change…\n')
+    const dir = join(work, 'reviewer')
+    await mkdir(dir)
+    await snapshots.repo.copy(tree, dir)
+    const review = (await sessions.run('reviewer', dir, reviewerTask(config, await changeSince(root, snapshots, approval, tree)))).report
+
+    // REV-2: security findings block; quality findings are shown.
+    if (review === null) {
+      lines.push('', "The review didn't finish: the reviewer wrote no report, so the change counts as having a security problem.")
+      io.stdout(lines.join('\n') + '\n')
+      return 1
+    }
+    const found = review.split(/\r?\n/).filter((line) => line.startsWith('- [security] ') || line.startsWith('- [quality] '))
+    if (found.length > 0) lines.push('', "The reviewer's findings:", ...found)
+    io.stdout(lines.join('\n') + '\n')
+    return found.some((line) => line.startsWith('- [security] ')) ? 1 : 0
+  } finally {
+    await rm(work, { recursive: true, force: true })
+  }
+}
+
+/** REV-1: the difference between the approval commit and a snapshot of the working tree, line by line. */
+async function changeSince(root: string, snapshots: Snapshots, approval: string, tree: string): Promise<string> {
+  const objects = (await mustRun(root, ['rev-parse', '--path-format=absolute', '--git-path', 'objects'])).trim()
+  const env = cleanEnv({ GIT_ALTERNATE_OBJECT_DIRECTORIES: objects })
+  return mustRun(root, ['--git-dir', snapshots.repo.dir, 'diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', approval, tree, '--'], env)
 }
 
 /** IMPL-3: puts every protected file back as it is at the approval commit. Resolves to each one put back, with what had happened to it. */
