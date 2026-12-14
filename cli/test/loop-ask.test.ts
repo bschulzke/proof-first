@@ -121,7 +121,7 @@ describe('running with no command', () => {
     const t = fakeTerminal()
     const ran = await cli(p.dir, t.terminal)
     expect(ran.code).toBe(0)
-    expect(t.asked).toEqual([])
+    expect(t.asked).toEqual(['What next?'])
     expect(editor.calls()).toHaveLength(1)
     expect(claude.calls().map((c) => c.role)).toEqual(['test-writer', 'cheater'])
     expect(filesIn(p.dir)['proof/criteria/add.md']).toBe(CRITERIA)
@@ -165,10 +165,10 @@ describe('running with no command', () => {
     fakeClaude()
     const editor = fakeEditor()
     const p = project(editor)
-    const t = fakeTerminal('y')
+    const t = fakeTerminal('Quit')
     const ran = await cli(p.dir, t.terminal, '--spec', specFile())
     expect(ran.code).toBe(0)
-    expect(t.asked).toEqual([])
+    expect(t.asked).toEqual(['What next?'])
     expect(editor.calls()).toEqual([])
   })
 
@@ -199,13 +199,15 @@ describe('a working tree with changes, from the command line', () => {
     const ran = await cli(p.dir, {
       async choose(question) {
         asked.push(question)
+        // What next? is cancelled, which quits (PICK-1).
+        if (question === 'What next?') return null
         editorCallsWhenAsked = editor.calls().length
         return 0
       },
       busy: () => () => {},
     })
     expect(ran.code).toBe(0)
-    expect(asked).toHaveLength(1)
+    expect(asked).toEqual([expect.stringContaining('Go on?'), 'What next?'])
     expect(ran.stderr + asked.join('\n')).toContain('scratch-P8.txt')
     expect(editorCallsWhenAsked).toBe(0)
     expect(editor.calls()).toHaveLength(1)
@@ -234,7 +236,7 @@ describe('a working tree with changes, from the command line', () => {
     const t = fakeTerminal('y')
     const ran = await cli(p.dir, t.terminal, '--spec', specFile())
     expect(ran.code).toBe(0)
-    expect(t.asked).toHaveLength(1)
+    expect(t.asked).toEqual([expect.stringContaining('Go on?'), 'What next?'])
   })
 
   it.each([
