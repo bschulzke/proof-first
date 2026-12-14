@@ -119,9 +119,9 @@ first.
 When the test calls a helper whose assertions, or those of the helpers it
 calls in turn, are assertions of the test, the call shows as a line of its
 own, where the test makes it, indented four spaces: the call as written,
-with the test's consts shown as VIEW-2 says. Every assertion reached
-through that call follows it, in the order written, indented six spaces,
-shown as written in its helper, and flagged as FLAG-2 says. A helper
+with names shown as VIEW-7 says. Every assertion reached through that call
+follows it, in the order written, indented six spaces, shown as written in
+its helper with names shown as VIEW-7 says, and flagged as FLAG-2 says. A helper
 reached again from inside itself adds nothing. So these files:
 
 ```ts
@@ -143,7 +143,61 @@ show as:
 DICE-1: Any number of each standard die
   counts d6 dice
     expectOdds('2.78%')
-      percentages() toEqual [expected]
+      percentages() toEqual ['2.78%']
+
+```
+
+## VIEW-7: Names are shown as what they stand for, down to what's written
+
+In an assertion and in a helper call line, a name is shown as what it
+stands for, where that's written in the project's files:
+
+- A name declared with `const` inside the test, or inside a helper, is
+  shown as what it's set to.
+- A helper's parameter is shown as the argument the call that reached the
+  helper gives it, or as its default when the call gives none.
+- A name taken apart from one of these, like `const [a, b] = pair` or a
+  parameter `{ a, b }`, and a part like `row.odds` or `pair[0]`, is shown
+  as that part, when what it's taken from is a list or object written out.
+- A `for … of` loop over a list written out as `[…]`, or a `.forEach` on
+  one, has its assertions and helper calls shown once for each element, in
+  order, with the loop's name for the element shown as that element.
+
+What a name is shown as has its own names shown the same way, until only
+what's written is left. A value only known when the tests run, like a
+call's result, is shown as the expression written, never worked out. A
+name stays as written when what it would be shown as is longer than 80
+characters, when it's a parameter of a test with a table (VIEW-3 shows the
+cases), or when it's declared some other way, like with `let` or outside
+the test. A loop over anything but a list written out is shown once, with
+its names as written. Where what's shown in a name's place would read
+differently beside what's around it, it's put in parentheses. So these
+files:
+
+```ts
+// test/checks.ts
+export function checkSum(a: number, b: number, sum = a + b) {
+  const total = add(a, b)
+  expect(total).toBe(sum)
+}
+
+// test/add.test.ts
+it('[ADD-1] adds small numbers', () => {
+  for (const [a, b] of [[1, 2], [3, 4]]) {
+    checkSum(a, b)
+  }
+})
+```
+
+show as:
+
+```
+ADD-1: Adding two numbers
+  adds small numbers
+    checkSum(1, 2)
+      add(1, 2) toBe 1 + 2
+    checkSum(3, 4)
+      add(3, 4) toBe 3 + 4
 
 ```
 
@@ -169,10 +223,8 @@ each block. A test that names two criteria is under both.
 An assertion is shown as the value checked, then `not`, `resolves` or
 `rejects` where the chain has them, then the matcher, then its arguments
 separated by `, `, all separated by spaces. Each piece is as written in the
-file, with every run of whitespace made one space. A name declared with
-`const` in the test and used anywhere in an assertion, even inside a call,
-is shown as what it's set to.
-So this test:
+file, with every run of whitespace made one space, and names shown as
+VIEW-7 says. So this test:
 
 ```ts
 describe('[ADD-1] adding', () => {
