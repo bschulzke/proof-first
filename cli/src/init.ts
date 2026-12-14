@@ -11,6 +11,15 @@ import { Repo, run } from './git.js'
 
 const WORKFLOW_FILE = '.github/workflows/proof-first.yml'
 const AGENT_FILE = 'CLAUDE.md'
+const RUNNER_FILES = [
+  '**/vitest.config.*',
+  '**/vitest.workspace.*',
+  '**/vite.config.*',
+  '**/jest.config.*',
+  '**/vitest.setup.*',
+  '**/jest.setup.*',
+  '**/setupTests.*',
+]
 const OPTIONS = ['test-command', 'approver', 'ref']
 /** The proof-first package folder that's running: cli/ in a checkout of bschulzke/proof-first. */
 const PACKAGE = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -57,7 +66,8 @@ export async function init(argv: string[], io: Io): Promise<number> {
       const approver = await approverKey(repo, io.cwd, options.get('approver'), warnings)
       const settings = {
         tests: { command },
-        protectedPaths: ['.github/', '.claude/', 'CLAUDE.md', 'AGENTS.md'],
+        // SET-5: the test runner's settings and setup files decide which tests run.
+        protectedPaths: ['.github/', '.claude/', 'CLAUDE.md', 'AGENTS.md', ...RUNNER_FILES],
         // SET-4: paths that aren't app code, so a change touching only these runs no tests.
         exemptPaths: ['docs/', '**/*.md', CONFIG_FILE, WORKFLOW_FILE],
         approvers: [approver],
