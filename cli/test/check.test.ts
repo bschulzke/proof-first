@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { CheckError, hashAt, runCheck } from '../src/check.js'
 import type { CheckReport, Finding } from '../src/types.js'
-import { WRONG, CONFIG, CRITERIA, type Fixture, IMPLEMENTATION, RUNNER, STUB, defaultProtected, key, repoState, settings, story } from './helpers/fixture.js'
+import { WRONG, CONFIG, CRITERIA, type Fixture, IMPLEMENTATION, RUNNER, STUB, defaultProtected, key, repoState, runner, settings, story } from './helpers/fixture.js'
 
 const made: Fixture[] = []
 afterEach(() => {
@@ -45,7 +45,7 @@ const withMutation = (extra: Record<string, unknown> = {}) =>
 describe('a change that does everything right', () => {
   // The control for every check that could report too much: a change that
   // follows every rule must get no findings at all.
-  it('[RUN-1][JUNIT-2][TRACE-1][TRACE-2][TRACE-3][RED-1][RED-2][APPROVE-1][APPROVE-2][APPROVE-3][APPROVE-4][GREEN-1][BASE-1] has no findings', async () => {
+  it('[RUN-1][JUNIT-2][TRACE-1][TRACE-2][TRACE-3][RED-1][RED-2][APPROVE-1][APPROVE-2][APPROVE-3][APPROVE-4][GREEN-1][GREEN-2][BASE-1] has no findings', async () => {
     const report = await check(make())
     expect(report.findings).toEqual([])
     expect(report.skipped.map((x) => x.check)).not.toContain('red')
@@ -537,5 +537,68 @@ describe('refs', () => {
     s.fixture.write({ 'test/run.mjs': RUNNER + '// edited\n', 'test/new.mjs': '// new\n' })
     s.fixture.git('add', 'test/new.mjs')
     expect(await hashAt(s.fixture.dir)).toBe(committed)
+  })
+})
+
+/**
+ * The fixture's runner, reading which tests to leave out from runner.json at
+ * the project's root: app code, like a Vitest config an init'd project
+ * doesn't protect. The tests themselves never change.
+ */
+const EXCLUDING_RUNNER = runner([
+  ['[ADD-1] adds two numbers', 2, 3, 5],
+  ['[ADD-1] adds negatives', -2, -3, -5],
+  ['[ADD-1] adds zero', 0, 4, 4],
+])
+  .replace('const cases = ', "import { existsSync, readFileSync } from 'node:fs'\nconst exclude = existsSync('runner.json') ? JSON.parse(readFileSync('runner.json', 'utf8')).exclude : []\nconst cases = ")
+  .replace('of cases)', 'of cases.filter(([name]) => !exclude.includes(name)))')
+
+/** Gets 2 plus 3 and 0 plus 4 right, and -2 plus -3 wrong. */
+const ONLY_POSITIVES = 'export function add(a, b) {\n  return Math.abs(a) + Math.abs(b)\n}\n'
+
+describe('tests that stop running after approval', () => {
+  it('[GREEN-2] a test that failed on the approved commit and does not run at head is a finding naming it', async () => {
+    const report = await check(
+      make({
+        files: { 'test/run.mjs': EXCLUDING_RUNNER, 'runner.json': '{"exclude": []}\n' },
+        implementation: ONLY_POSITIVES,
+        after: { 'runner.json': '{"exclude": ["[ADD-1] adds negatives"]}\n' },
+      }),
+    )
+    expect(rules(report.findings)).toEqual(['GREEN-2'])
+    const missing = about(report.findings, 'GREEN-2')
+    expect(missing).toHaveLength(1)
+    expect(missing[0]).toContain('[ADD-1] adds negatives')
+  })
+
+  it('[GREEN-2] reports every test that stopped running, and only those', async () => {
+    const report = await check(
+      make({
+        files: { 'test/run.mjs': EXCLUDING_RUNNER, 'runner.json': '{"exclude": []}\n' },
+        implementation: 'export function add(a, b) {\n  return 5\n}\n',
+        after: { 'runner.json': '{"exclude": ["[ADD-1] adds negatives", "[ADD-1] adds zero"]}\n' },
+      }),
+    )
+    const missing = about(report.findings, 'GREEN-2')
+    expect(missing).toHaveLength(2)
+    expect(missing.some((m) => m.includes('[ADD-1] adds negatives'))).toBe(true)
+    expect(missing.some((m) => m.includes('[ADD-1] adds zero'))).toBe(true)
+    expect(missing.some((m) => m.includes('[ADD-1] adds two numbers'))).toBe(false)
+  })
+
+  it('[GREEN-2] a test that still runs at head but is skipped is a GREEN-1 finding, not GREEN-2', async () => {
+    const skipping = EXCLUDING_RUNNER.replace(
+      "out.push('<testcase name=\"' + esc(name) + '\"/>')",
+      "out.push(name === '[ADD-1] adds zero' && existsSync('skip-zero') ? '<testcase name=\"' + esc(name) + '\"><skipped/></testcase>' : '<testcase name=\"' + esc(name) + '\"/>')",
+    )
+    expect(skipping).not.toBe(EXCLUDING_RUNNER)
+    const report = await check(
+      make({
+        files: { 'test/run.mjs': skipping, 'runner.json': '{"exclude": []}\n' },
+        after: { 'skip-zero': '\n' },
+      }),
+    )
+    expect(rules(report.findings)).toEqual(['GREEN-1'])
+    expect(about(report.findings, 'GREEN-1').some((m) => m.includes('[ADD-1] adds zero'))).toBe(true)
   })
 })

@@ -187,6 +187,14 @@ base commit like every setting, so a change can't exempt itself.
 At head, a failing, errored or skipped test is a finding naming it. A run
 with no tests at all is a finding.
 
+## GREEN-2: Every test seen failing on the approved commit still runs at head
+
+A test that ran on the approved commit and doesn't run at head is a finding
+naming it, even when every test that does run passes. So dropping a test,
+for example by excluding it in the test runner's settings, never makes a
+change pass. A test that runs at head but is skipped is a GREEN-1 finding,
+not this one.
+
 ## MUT-1: The mutation score on changed files meets the threshold
 
 With mutation testing set up, its command runs at head and its report is
