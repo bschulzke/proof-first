@@ -85,6 +85,7 @@ function agentWith(implementer?: Play, more: Partial<Record<Role, Play[]>> = {})
     'test-writer': [firstTestWriter, fixingTestWriter, ...(more['test-writer'] ?? [])],
     cheater: more.cheater ?? [gapsFound],
     ...(implementer ? { implementer: [implementer] } : {}),
+    ...(more.reviewer ? { reviewer: more.reviewer } : {}),
   })
 }
 
@@ -606,11 +607,11 @@ describe('the implementer after Approve', () => {
     expect(skill).not.toBe(skillOrNull('cheater'))
   })
 
-  it('[IMPL-2] is the last session: no test-writer or cheater runs after it', async () => {
+  it('[IMPL-2][REV-1] no test-writer or cheater runs after it, only the reviewer', async () => {
     const p = signingProject()
     const fake = agentWith(implementsAdd)
     await pick(p, fake.agent, ['Approve'])
-    expect(fake.roles()).toEqual(['test-writer', 'cheater', 'test-writer', 'implementer'])
+    expect(fake.roles()).toEqual(['test-writer', 'cheater', 'test-writer', 'implementer', 'reviewer'])
   })
 
   it('[IMPL-3] exits 0 and says every test passes when the implementer makes them pass', async () => {
@@ -713,5 +714,45 @@ describe('the implementer after Approve', () => {
     expect(p.git('diff', '--cached', '--name-only')).toBe('')
     expect(p.git('status', '--porcelain=v1', '--untracked-files=all')).toBe(' M src/add.js')
     expect(readFileSync(join(p.dir, 'src/add.js'), 'utf8')).toBe(IMPLEMENTATION)
+  })
+})
+
+describe('the reviewer after Approve', () => {
+  it('[REV-1] runs once after the implementer, in a copy of the working tree outside it, with its skill', async () => {
+    const p = signingProject()
+    const fake = agentWith(implementsAdd)
+    const ran = await pick(p, fake.agent, ['Approve'])
+    const runs = fake.seen.filter((s) => s.session.role === 'reviewer')
+    expect(runs).toHaveLength(1)
+    const { session, files } = runs[0]!
+    expect(relative(p.dir, session.dir).startsWith('..')).toBe(true)
+    expect(files['src/add.js']).toBe(IMPLEMENTATION)
+    expect(files['test/run.mjs']).toBe(readFileSync(join(p.dir, 'test/run.mjs'), 'utf8'))
+    const skill = skillOrNull('reviewer')
+    expect(skill).not.toBeNull()
+    expect(session.skill).toBe(skill)
+    expect(existsSync(session.dir)).toBe(false)
+    expect(ran.code).toBe(0)
+  })
+
+  it('[IMPL-4][REV-1] after Approve the gates run too: a failing gate is shown, stops the reviewer and makes it exit 1', async () => {
+    const lint = "console.error('src/add.js:2 no-unused-vars: total is never used')\nprocess.exit(1)\n"
+    const p = signingProject({ settings: settings({ gates: [{ name: 'lint', command: 'node tools/lint.mjs' }] }), files: { 'tools/lint.mjs': lint } })
+    const fake = agentWith(implementsAdd)
+    const ran = await pick(p, fake.agent, ['Approve'])
+    expect(ran.after).toContain('Tests passing: 3 of 3')
+    expect(ran.after).toContain('no-unused-vars: total is never used')
+    expect(fake.roles()).not.toContain('reviewer')
+    expect(ran.code).toBe(1)
+  })
+
+  it('[REV-2] a security finding in the loop makes it exit 1, and the line is shown', async () => {
+    const p = signingProject()
+    const line = '- [security] src/add.js: add() evaluates its arguments as code'
+    const fake = agentWith(implementsAdd, { reviewer: [(_dir, session) => writeFileSync(session.report, `One problem.\n${line}\n`)] })
+    const ran = await pick(p, fake.agent, ['Approve'])
+    expect(ran.after).toContain(line)
+    expect(ran.after).toContain('Tests passing: 3 of 3')
+    expect(ran.code).toBe(1)
   })
 })

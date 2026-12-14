@@ -107,17 +107,20 @@ export interface Fake {
   roles: () => Role[]
 }
 
+/** A reviewer that finds nothing (REV-2). */
+export const cleanReview: Play = (_dir, session) => writeFileSync(session.report, 'Nothing to report.\n')
+
 /**
  * A fake adapter. Each role's plays run in turn, one per session; a role with
- * no play left does nothing.
+ * no play left does nothing, except the reviewer, which then finds nothing.
  */
 export function fakeAgent(plays: Partial<Record<Role, Play[]>> = {}): Fake {
   const seen: Seen[] = []
-  const used: Record<Role, number> = { 'test-writer': 0, cheater: 0, implementer: 0 }
+  const used: Record<Role, number> = { 'test-writer': 0, cheater: 0, implementer: 0, reviewer: 0 }
   const agent: AgentAdapter = {
     async run(session) {
       seen.push({ session: { ...session }, files: filesIn(session.dir), hasGit: existsSync(join(session.dir, '.git')), branch: branchOf(session.dir) })
-      const play = plays[session.role]?.[used[session.role]++]
+      const play = plays[session.role]?.[used[session.role]++] ?? (session.role === 'reviewer' ? cleanReview : undefined)
       play?.(session.dir, session)
     },
   }

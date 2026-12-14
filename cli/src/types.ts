@@ -22,6 +22,8 @@ export interface ProofConfig {
   exemptPaths: string[]
   /** SSH public keys allowed to sign approval commits, one key per entry. */
   approvers: string[]
+  /** Fixed checks that need no model, each run on a copy of head and passing when its command exits 0 (GATE-1). */
+  gates: Gate[]
   mutation: {
     /** Shell command that runs mutation testing. */
     command: string
@@ -30,6 +32,14 @@ export interface ProofConfig {
     /** Lowest passing score, in percent. */
     threshold: number
   } | null
+}
+
+/** One fixed check (GATE-1). */
+export interface Gate {
+  /** Its name, unique among the gates, as findings name it. */
+  name: string
+  /** Shell command run from the root of a copy of the commit. Exit 0 passes. */
+  command: string
 }
 
 export interface SourceFile {
@@ -62,7 +72,7 @@ export interface Finding {
   message: string
 }
 
-export type CheckName = 'approval' | 'red' | 'green' | 'mutation'
+export type CheckName = 'approval' | 'red' | 'green' | 'gates' | 'mutation'
 
 export interface CheckReport {
   findings: Finding[]
@@ -81,7 +91,7 @@ export interface MutationResult {
 }
 
 /** The roles the loop runs as agent sessions. */
-export type Role = 'test-writer' | 'cheater' | 'implementer'
+export type Role = 'test-writer' | 'cheater' | 'implementer' | 'reviewer'
 
 /** Claude Code's permission modes (PERM-1). */
 export const PERMISSION_MODES = ['acceptEdits', 'auto', 'bypassPermissions', 'manual', 'dontAsk', 'plan'] as const

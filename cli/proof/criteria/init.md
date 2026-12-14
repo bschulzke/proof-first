@@ -37,8 +37,8 @@ changes, for the developer to read before committing.
 writes a settings file that `check` reads as: test command
 `node test/run.mjs`, exactly as given; the key in `key.pub` as the only
 approver; protected paths `.github/`, `.claude/`, `CLAUDE.md`,
-`AGENTS.md` and the test runner paths from SET-5; the exempt paths from SET-4; and every other setting at its
-default.
+`AGENTS.md` and the test runner paths from SET-5; the exempt paths from SET-4; the gates
+from SET-6; and every other setting at its default.
 
 ## SET-2: The test command is required
 
@@ -71,6 +71,22 @@ those files exist yet, because they decide which tests run and what
 `expect` does. So `vitest.config.ts`, `web/vite.config.mts`,
 `jest.config.cjs` and `src/setupTests.ts` are protected, and `src/add.js`
 and `package.json` are not.
+
+## SET-6: init writes gates for secrets, and for types, lint and audit in npm projects
+
+The settings file always has `gates` (GATE-1 in `check.md`). With a
+`package-lock.json` at the root, it lists first, in this order:
+
+- `typecheck`, `npm ci && npx tsc --noEmit`, when the root `package.json`
+  lists `typescript` in `dependencies` or `devDependencies` and there's a
+  `tsconfig.json` at the root;
+- `lint`, `npm ci && npx eslint .`, when the root `package.json` lists
+  `eslint` in `dependencies` or `devDependencies`;
+- `audit`, `npm audit --audit-level=high`.
+
+Every project, npm or not, then gets `secrets`,
+`npx --yes secretlint@14 "**/*"`, last. The gates don't depend on
+`--test-command`.
 
 ## KEY-1: The approver key comes from `--approver` or from git's signing key
 

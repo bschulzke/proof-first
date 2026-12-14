@@ -19,7 +19,7 @@ Words used below:
 `{"tests": {"command": "npm test"}}` gives criteria `proof/criteria/`,
 test paths `["test/"]`, allowed failure types `["AssertionError"]`, stub marker
 `proof-first: not implemented`, no protected paths, no exempt paths, no
-approvers and no mutation testing. A setting that is given is kept as given, even an empty
+approvers, no gates and no mutation testing. A setting that is given is kept as given, even an empty
 list: `"red": {"failureTypes": []}` means only the stub marker counts.
 
 ## CFG-2: Unknown or wrongly typed settings are refused by name
@@ -30,7 +30,10 @@ error that names `approver`. So is
 naming `approvers`. This holds in every section, `red` and `mutation`
 included. Lists must be lists of text, and `threshold` a number from 0 to
 100. A `mutation`
-section needs all of `command`, `report` and `threshold`.
+section needs all of `command`, `report` and `threshold`. `gates` is a list
+of objects, each with only a `name` and a `command`, both text with more
+than spaces in it, and no two gates with the same name; `{"gates": [{"name": "lint"}]}`
+is refused naming `gates`.
 
 ## CFG-3: The test command is required
 
@@ -176,6 +179,7 @@ A change to only a criterion or the settings file still needs approval. The gree
 When every file changed between base and head, over all the commits in
 between, matches `exemptPaths`, the test command and mutation testing don't
 run: the red, green and mutation checks are skipped and the report says so.
+The gates (GATE-1) still run.
 Approval works as in the other criteria, so a change to a protected file
 still needs a signed approval commit. Files in the criteria folder and the
 test paths are never exempt, even when a pattern matches them. One changed
@@ -214,10 +218,25 @@ a runtime error, or there were none, that's a finding. If no changed file appear
 is skipped and the report says so. The developer puts the mutation tool's own settings in `protectedPaths`,
 so its file list can't be narrowed; the check doesn't look for them.
 
+## GATE-1: Every gate runs on head and must pass
+
+`gates` lists fixed checks that need no model, each a name and a shell
+command, like `{"name": "typecheck", "command": "npm ci && npx tsc --noEmit"}`.
+During a check, every gate runs once, in the order listed, each on a fresh
+copy of head made as RUN-1 says, so uncommitted changes and whatever another
+gate or a test run left behind don't count. A gate passes when its command
+exits 0. A gate that exits with any other code, is killed, or is stopped for
+running too long, is a finding naming the gate, with the last lines of its output. Every
+gate runs even when an earlier one fails, and each failure is reported.
+Gates run whatever changed, a change to only exempt paths included, and
+whatever the other checks found. With no gates set, the report says the
+gates were skipped.
+
 ## BASE-1: The rules come from the base commit
 
 Every setting is read from `proof-first.config.json` at the base commit, so
-a change can't loosen the rules that judge it. Settings at base that can't
+a change can't loosen the rules that judge it: removing or changing a gate
+at head, for example, changes nothing in the check of that change. Settings at base that can't
 be read stop the check, whatever head has. If the base has no settings
 file, the head's is used and the report says so.
 

@@ -1,4 +1,4 @@
-import type { ProofConfig } from './types.js'
+import type { Gate, ProofConfig } from './types.js'
 
 export const CONFIG_FILE = 'proof-first.config.json'
 
@@ -25,7 +25,7 @@ export function parseConfig(text: string): ProofConfig {
     throw new ConfigError(`${CONFIG_FILE} isn't valid JSON: ${(error as Error).message}`)
   }
   const top = section(raw, '', true)
-  allowOnly(top, '', ['criteria', 'tests', 'red', 'protectedPaths', 'exemptPaths', 'approvers', 'mutation'])
+  allowOnly(top, '', ['criteria', 'tests', 'red', 'protectedPaths', 'exemptPaths', 'approvers', 'gates', 'mutation'])
 
   if (top.tests === undefined) throw new ConfigError('The setting tests.command is required')
   const tests = section(top.tests, 'tests')
@@ -63,6 +63,7 @@ export function parseConfig(text: string): ProofConfig {
     protectedPaths: textList(top.protectedPaths, 'protectedPaths', []),
     approvers: textList(top.approvers, 'approvers', []),
     exemptPaths: textList(top.exemptPaths, 'exemptPaths', []),
+    gates: gateList(top.gates),
     mutation,
   }
 }
@@ -107,6 +108,12 @@ export function matches(pattern: string, path: string): boolean {
     }
   }
   return new RegExp(`^${source}${isFolder ? '/.+' : ''}$`, 's').test(path)
+}
+
+/** GATE-1, CFG-2: the gates. Stub: only the default is written. */
+function gateList(value: unknown): Gate[] {
+  if (value === undefined) return []
+  throw new Error('proof-first: not implemented')
 }
 
 function section(value: unknown, name: string, top = false): Raw {
