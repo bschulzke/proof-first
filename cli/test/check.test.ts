@@ -453,36 +453,38 @@ describe('mutation testing', () => {
 })
 
 describe('accepted gaps', () => {
-  /** A report for src/add.js: 3 caught, and one surviving ArithmeticOperator mutant on line 2. */
-  const survivor = `import { mkdirSync, writeFileSync } from 'node:fs'
+  /** A tool that reports 3 caught and one surviving ArithmeticOperator mutant on `a + b` in src/add.js, wherever src/add.js has it. */
+  const survivor = `import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+const source = readFileSync('src/add.js', 'utf8')
+const at = source.indexOf('a + b')
+const point = (i) => { const lines = source.slice(0, i).split('\\n'); return { line: lines.length, column: lines[lines.length - 1].length + 1 } }
+const killed = (id) => ({ id, mutatorName: 'x', status: 'Killed', location: { start: { line: 1, column: 1 }, end: { line: 1, column: 2 } } })
 mkdirSync('reports', { recursive: true })
-writeFileSync('reports/mutation.json', JSON.stringify(${JSON.stringify({
-    schemaVersion: '2',
-    thresholds: { high: 80, low: 60 },
-    files: {
-      'src/add.js': {
-        language: 'javascript',
-        source: '',
-        mutants: [
-          ...['0', '1', '2'].map((id) => ({ id, mutatorName: 'x', status: 'Killed', location: { start: { line: 1, column: 1 }, end: { line: 1, column: 2 } } })),
-          { id: '3', mutatorName: 'ArithmeticOperator', replacement: 'a - b', status: 'Survived', location: { start: { line: 2, column: 10 }, end: { line: 2, column: 15 } } },
-        ],
-      },
-    },
-  })}))
+writeFileSync('reports/mutation.json', JSON.stringify({
+  schemaVersion: '2',
+  thresholds: { high: 80, low: 60 },
+  files: { 'src/add.js': { language: 'javascript', source, mutants: [killed('0'), killed('1'), killed('2'),
+    { id: '3', mutatorName: 'ArithmeticOperator', replacement: 'a - b', status: 'Survived', location: { start: point(at), end: point(at + 5) } }] } },
+}))
 `
   const GAPS = 'proof/criteria/accepted-mutants.json'
-  const gap = (extra: Record<string, unknown> = {}) => JSON.stringify([{ file: 'src/add.js', line: 2, mutator: 'ArithmeticOperator', replacement: 'a - b', ...extra }]) + '\n'
+  const gap = (extra: Record<string, unknown> = {}) => JSON.stringify([{ file: 'src/add.js', mutator: 'ArithmeticOperator', code: 'a + b', replacement: 'a - b', ...extra }]) + '\n'
 
   it('[MUT-3] a surviving mutant listed as an accepted gap counts as neither caught nor missed', async () => {
     const report = await check(make({ config: withMutation(), files: { [GAPS]: gap() }, after: { 'tools/mutate.mjs': survivor } }))
     expect(report.findings).toEqual([])
   })
 
+  it('[MUT-3] a gap stays accepted when lines are added above it', async () => {
+    const moved = '// Adding, for the calculator.\n// Two numbers in, their sum out.\n' + IMPLEMENTATION
+    const report = await check(make({ config: withMutation(), files: { [GAPS]: gap() }, implementation: moved, after: { 'tools/mutate.mjs': survivor } }))
+    expect(report.findings).toEqual([])
+  })
+
   it.each([
-    ['another line', { line: 3 }],
     ['another mutator', { mutator: 'BlockStatement' }],
     ['another replacement', { replacement: 'a * b' }],
+    ['other code', { code: 'a - b' }],
     ['another file', { file: 'src/old.js' }],
   ])('[MUT-3] a gap that matches on all but %s still leaves the mutant missed', async (_, extra) => {
     const report = await check(make({ config: withMutation(), files: { [GAPS]: gap(extra) }, after: { 'tools/mutate.mjs': survivor } }))

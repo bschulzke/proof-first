@@ -221,13 +221,15 @@ so its file list can't be narrowed; the check doesn't look for them.
 ## MUT-3: Accepted gaps don't count against the score
 
 A mutant listed in `accepted-mutants.json` at the top of the criteria
-folder at head (REPAIR-2 in `implement.md`) counts as neither caught nor
-missed when it survives, if its file, start line, mutator and replacement
-all match an entry. So with 3 mutants caught and `src/add.js:2
-ArithmeticOperator → a - b` surviving and listed, the score is 100%. A
-surviving mutant that matches no entry still counts as missed. The file is
-in the criteria folder, so changing it needs an approval like any
-criterion.
+folder at head (REPAIR-3 in `implement.md`) counts as neither caught nor
+missed when it survives, if its file, mutator, replacement and the code it
+changes, read from the report's source at the mutant's location, all match
+an entry. The line doesn't count, so a gap stays accepted when lines are
+added above it. So with 3 mutants caught and `ArithmeticOperator: a + b →
+a - b` surviving in `src/add.js` and listed, the score is 100%, wherever
+`a + b` sits in the file. A surviving mutant that matches no entry still
+counts as missed. The file is in the criteria folder, so changing it needs
+an approval like any criterion.
 
 ## GATE-1: Every gate runs on head and must pass
 
