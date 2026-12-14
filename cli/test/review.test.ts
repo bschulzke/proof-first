@@ -261,15 +261,14 @@ ${body}
       'ADD-1: Adding two numbers (changed)',
       '  ~ adds',
       '    checkSum(2, 3, 5)',
-      '      - add(a, b) toBe sum',
-      '      + total toBe sum',
-      '      + add(b, a) toBe sum',
+      '      add(2, 3) toBe 5',
+      '      + add(3, 2) toBe 5',
     ])
     p.git('add', '-A')
     p.git('commit', '-q', '-m', 'Check both orders')
     p.write({ 'test/checks.ts': helper('  const total = add(a, b)\n  void total\n  expect(total).toBe(sum)\n  expect(add(b, a)).toBe(sum)') })
     const again = await cli(p.dir, 'review')
-    expect(block(again.stdout, 'ADD-1')).toEqual(['ADD-1: Adding two numbers (changed)', '  ~ adds', '    checkSum(2, 3, 5)', '      total toBe sum', '      add(b, a) toBe sum'])
+    expect(block(again.stdout, 'ADD-1')).toEqual(['ADD-1: Adding two numbers (changed)', '  ~ adds', '    checkSum(2, 3, 5)', '      add(2, 3) toBe 5', '      add(3, 2) toBe 5'])
   })
 
   it('[VIEW-6] marks every criterion new, with no marks on its tests, when there is no commit at HEAD', async () => {

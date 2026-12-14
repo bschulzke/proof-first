@@ -18,9 +18,16 @@ interface Assertion {
   modifiers: string[]
   matcher: string
   args: readonly ts.Expression[]
-  /** The test's own consts, shown as what they're set to (VIEW-2). Empty in helpers. */
-  consts: Map<string, ts.Expression>
+  /** The names it can show as what they're set to (VIEW-2, VIEW-7). */
+  env: Env
 }
+
+/** What a name stands for where it's used: the expression it's set to, in the names of the place that sets it. */
+interface Binding {
+  node: ts.Expression
+  env: Env
+}
+type Env = Map<string, Binding>
 
 /** A line under a test: an assertion it makes, or a call to a helper with the assertions reached through it (VIEW-5). */
 type Item = { assertion: Assertion } | { call: string; assertions: Assertion[] }
@@ -224,7 +231,7 @@ function readTests(source: ts.SourceFile, file: string, helpers: Helpers): Test[
         return
       }
       const name = names.map(tidy).filter((n) => n !== '').join(' > ')
-      const read = fn ? itemsIn(fn.body, helpers) : { items: [], reached: new Set<ts.Node>() }
+      const read = fn ? itemsIn(fn.body, helpers) : { items: [] as Item[], reached: new Set<ts.Node>() }
       tests.push({
         file,
         name,
@@ -262,49 +269,174 @@ function isConst(decl: ts.VariableDeclaration): boolean {
   return ts.isVariableDeclarationList(decl.parent) && (decl.parent.flags & ts.NodeFlags.Const) !== 0
 }
 
-/** The test's own consts, by name: the first declaration of each (VIEW-2). */
-function constsIn(body: ts.Node): Map<string, ts.Expression> {
-  const consts = new Map<string, ts.Expression>()
+/** The consts declared in a body, each set in env: the first declaration of each name. */
+function withConsts(body: ts.Node, env: Env): Env {
+  const declared = new Set<string>()
   const find = (node: ts.Node): void => {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && isConst(node) && node.initializer && !consts.has(node.name.text)) {
-      consts.set(node.name.text, node.initializer)
+    if (node !== body && ts.isFunctionLike(node)) return
+    if (ts.isVariableDeclaration(node) && isConst(node) && node.initializer) {
+      if (!ts.isIdentifier(node.name)) bind(node.name, node.initializer, env, env)
+      else if (!declared.has(node.name.text)) {
+        declared.add(node.name.text)
+        env.set(node.name.text, { node: node.initializer, env })
+      }
     }
     ts.forEachChild(node, find)
   }
   find(body)
-  return consts
+  return env
+}
+
+/** VIEW-7: binds the names of a declaration, a plain name or one taken apart, to what it's set to, where that's written. */
+function bind(name: ts.BindingName, value: ts.Expression, from: Env, into: Env): void {
+  if (ts.isIdentifier(name)) {
+    into.set(name.text, { node: value, env: from })
+    return
+  }
+  const found = resolved(value, from)
+  if (!found) return
+  if (ts.isArrayBindingPattern(name) && ts.isArrayLiteralExpression(found.node)) {
+    name.elements.forEach((el, i) => {
+      const item = (found.node as ts.ArrayLiteralExpression).elements[i]
+      if (ts.isBindingElement(el) && !el.dotDotDotToken && item && !ts.isSpreadElement(item) && !ts.isOmittedExpression(item)) bind(el.name, item, found.env, into)
+    })
+  } else if (ts.isObjectBindingPattern(name) && ts.isObjectLiteralExpression(found.node)) {
+    for (const el of name.elements) {
+      const key = el.propertyName ?? el.name
+      if (el.dotDotDotToken || !(ts.isIdentifier(key) || ts.isStringLiteral(key))) continue
+      const prop = found.node.properties.find((p) => ts.isPropertyAssignment(p) && p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === key.text)
+      if (prop && ts.isPropertyAssignment(prop)) bind(el.name, prop.initializer, found.env, into)
+    }
+  }
+}
+
+/** The expression a value comes to, following names and parts of lists and objects written out, with the names it's written in. */
+function resolved(value: ts.Expression, env: Env, seen = new Set<Binding>()): Binding | null {
+  const e = bare(value)
+  if (ts.isIdentifier(e)) {
+    const b = env.get(e.text)
+    if (!b || seen.has(b)) return null
+    return resolved(b.node, b.env, new Set([...seen, b]))
+  }
+  const part = partOf(e, env, seen)
+  if (part) return resolved(part.node, part.env, seen) ?? part
+  return { node: e, env }
+}
+
+/** For `x.name` or `x[0]` where x is an object or list written out: that property or element, or null. */
+function partOf(e: ts.Expression, env: Env, seen = new Set<Binding>()): Binding | null {
+  if (!ts.isPropertyAccessExpression(e) && !ts.isElementAccessExpression(e)) return null
+  if (e.questionDotToken) return null
+  const whole = resolved(e.expression, env, seen)
+  if (!whole) return null
+  const of = whole.node
+  if (ts.isPropertyAccessExpression(e) && ts.isObjectLiteralExpression(of)) {
+    const props = of.properties.filter((p) => p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === e.name.text)
+    const prop = props[props.length - 1]
+    if (props.length !== 1 || of.properties.some((p) => ts.isSpreadAssignment(p)) || !prop) return null
+    if (ts.isPropertyAssignment(prop)) return { node: prop.initializer, env: whole.env }
+    if (ts.isShorthandPropertyAssignment(prop)) return { node: prop.name, env: whole.env }
+    return null
+  }
+  if (ts.isElementAccessExpression(e) && ts.isNumericLiteral(e.argumentExpression) && ts.isArrayLiteralExpression(of)) {
+    if (of.elements.some((x) => ts.isSpreadElement(x) || ts.isOmittedExpression(x))) return null
+    const item = of.elements[Number(e.argumentExpression.text)]
+    return item ? { node: item, env: whole.env } : null
+  }
+  return null
+}
+
+/** The elements of a list written out, like [1, 2], with the names they're written in, or null. */
+function written(value: ts.Expression, env: Env): { items: ts.Expression[]; env: Env } | null {
+  const found = resolved(value, env)
+  if (!found || !ts.isArrayLiteralExpression(found.node)) return null
+  if (found.node.elements.some((e) => ts.isSpreadElement(e) || ts.isOmittedExpression(e))) return null
+  return { items: [...found.node.elements], env: found.env }
 }
 
 /** The lines under a test, in the order written, and the helpers it reaches. */
 function itemsIn(body: ts.Node, helpers: Helpers): { items: Item[]; reached: Set<ts.Node> } {
-  const consts = constsIn(body)
   const items: Item[] = []
   const reached = new Set<ts.Node>()
-  const walk = (node: ts.Node): void => {
-    const a = assertionOf(node, consts)
-    if (a) {
-      items.push({ assertion: a })
-      return
-    }
-    const helper = ts.isCallExpression(node) ? helpers.of(node) : null
-    if (helper && ts.isCallExpression(node)) {
-      node.arguments.forEach(walk)
-      const inner = helpers.read(helper)
+  walk(body, withConsts(body, new Map()), helpers, [], {
+    assertion: (a) => items.push({ assertion: a }),
+    call: (call, env, helper, assertions) => {
       reached.add(helper)
-      inner.reached.forEach((h) => reached.add(h))
-      if (inner.assertions.length > 0) items.push({ call: render(node, consts), assertions: inner.assertions })
-      return
-    }
-    ts.forEachChild(node, walk)
-  }
-  walk(body)
+      helpers.reached(helper).forEach((h) => reached.add(h))
+      if (assertions.length > 0) items.push({ call: render(call, env), assertions })
+    },
+  })
   return { items, reached }
 }
 
-/** The project's own functions that tests call, and what each reaches (VIEW-5). */
+interface Visitor {
+  assertion(a: Assertion): void
+  call(call: ts.CallExpression, env: Env, helper: ts.Node, assertions: Assertion[]): void
+}
+
+/** Finds the assertions in node, in the order written: in helpers it calls, with their parameters set to its arguments, and once for each element of a list written out that it loops over (VIEW-5, VIEW-7). */
+function walk(node: ts.Node, env: Env, helpers: Helpers, stack: ts.Node[], visit: Visitor): void {
+  const a = assertionOf(node, env)
+  if (a) {
+    visit.assertion(a)
+    return
+  }
+  // for (const x of [1, 2]) { … }
+  if (ts.isForOfStatement(node) && ts.isVariableDeclarationList(node.initializer) && node.initializer.declarations.length === 1) {
+    const list = written(node.expression, env)
+    if (list) {
+      for (const item of list.items) {
+        const inner: Env = new Map(env)
+        bind(node.initializer.declarations[0]!.name, item, list.env, inner)
+        walk(node.statement, withConsts(node.statement, inner), helpers, stack, visit)
+      }
+      return
+    }
+  }
+  if (ts.isCallExpression(node)) {
+    // [1, 2].forEach((x) => { … })
+    const callee = node.expression
+    const fn = node.arguments[0]
+    if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'forEach' && fn && (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))) {
+      const list = written(callee.expression, env)
+      if (list) {
+        for (const item of list.items) {
+          const inner: Env = new Map(env)
+          if (fn.parameters[0]) bind(fn.parameters[0].name, item, list.env, inner)
+          walk(fn.body, withConsts(fn.body, inner), helpers, stack, visit)
+        }
+        return
+      }
+    }
+    const helper = helpers.of(node)
+    if (helper) {
+      node.arguments.forEach((arg) => walk(arg, env, helpers, stack, visit))
+      const assertions: Assertion[] = []
+      if (!stack.includes(helper)) {
+        const inner: Env = new Map()
+        parametersOf(helper).forEach((param, i) => {
+          if (param.dotDotDotToken) return
+          const arg = node.arguments[i]
+          if (arg && !ts.isSpreadElement(arg)) bind(param.name, arg, env, inner)
+          else if (!arg && param.initializer) bind(param.name, param.initializer, inner, inner)
+        })
+        const body = bodyOf(helper)!
+        walk(body, withConsts(body, inner), helpers, [...stack, helper], {
+          assertion: (found) => assertions.push(found),
+          call: (_call, _env, _helper, found) => assertions.push(...found),
+        })
+      }
+      visit.call(node, env, helper, assertions)
+      return
+    }
+  }
+  ts.forEachChild(node, (child) => walk(child, env, helpers, stack, visit))
+}
+
+/** The project's own functions that tests call, and the helpers each reaches (VIEW-5). */
 class Helpers {
   private readonly roots: string[]
-  private readonly done = new Map<ts.Node, { assertions: Assertion[]; reached: Set<ts.Node> }>()
+  private readonly known = new Map<ts.Node, Set<ts.Node>>()
 
   constructor(
     private readonly checker: ts.TypeChecker,
@@ -325,34 +457,22 @@ class Helpers {
     return null
   }
 
-  /** Every assertion reached through a helper, in the order written, and every helper it reaches. A helper reached from inside itself adds nothing. */
-  read(helper: ts.Node): { assertions: Assertion[]; reached: Set<ts.Node> } {
-    const known = this.done.get(helper)
+  /** Every helper a helper calls, directly or through others. */
+  reached(helper: ts.Node): Set<ts.Node> {
+    const known = this.known.get(helper)
     if (known) return known
-    const result = { assertions: [] as Assertion[], reached: new Set<ts.Node>() }
-    this.done.set(helper, result)
-    const none = new Map<string, ts.Expression>()
-    const walk = (node: ts.Node): void => {
-      const a = assertionOf(node, none)
-      if (a) {
-        result.assertions.push(a)
-        return
-      }
+    const found = new Set<ts.Node>()
+    this.known.set(helper, found)
+    const look = (node: ts.Node): void => {
       const inner = ts.isCallExpression(node) ? this.of(node) : null
-      if (inner) {
-        node.forEachChild(walk)
-        if (inner !== helper && !result.reached.has(inner)) {
-          const read = this.read(inner)
-          result.reached.add(inner)
-          read.reached.forEach((h) => result.reached.add(h))
-          result.assertions.push(...read.assertions)
-        }
-        return
+      if (inner && inner !== helper && !found.has(inner)) {
+        found.add(inner)
+        this.reached(inner).forEach((h) => found.add(h))
       }
-      ts.forEachChild(node, walk)
+      ts.forEachChild(node, look)
     }
-    walk(bodyOf(helper)!)
-    return result
+    look(bodyOf(helper)!)
+    return found
   }
 
   /** The text of each helper in the test paths, in a fixed order. */
@@ -376,18 +496,28 @@ class Helpers {
   }
 }
 
-/** The body of a function, method or const set to one, or null. */
-function bodyOf(decl: ts.Node): ts.Node | null {
-  if ((ts.isFunctionDeclaration(decl) || ts.isMethodDeclaration(decl)) && decl.body) return decl.body
+/** The function a declaration declares: a function, a method, or a const or property set to one. */
+type Fn = ts.FunctionDeclaration | ts.MethodDeclaration | ts.ArrowFunction | ts.FunctionExpression
+function functionOf(decl: ts.Node): Fn | null {
+  if ((ts.isFunctionDeclaration(decl) || ts.isMethodDeclaration(decl)) && decl.body) return decl
   if ((ts.isVariableDeclaration(decl) || ts.isPropertyAssignment(decl)) && decl.initializer) {
     const init = decl.initializer
-    if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) return init.body
+    if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) return init
   }
   return null
 }
 
+/** The body of a function, method or const set to one, or null. */
+function bodyOf(decl: ts.Node): ts.Node | null {
+  return functionOf(decl)?.body ?? null
+}
+
+function parametersOf(decl: ts.Node): readonly ts.ParameterDeclaration[] {
+  return functionOf(decl)?.parameters ?? []
+}
+
 /** The assertion this call ends, like expect(x).not.toBe(y), or null. */
-function assertionOf(node: ts.Node, consts: Map<string, ts.Expression>): Assertion | null {
+function assertionOf(node: ts.Node, env: Env): Assertion | null {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return null
   const matcher = node.expression.name.text
   if (MODIFIERS.includes(matcher)) return null
@@ -403,7 +533,7 @@ function assertionOf(node: ts.Node, consts: Map<string, ts.Expression>): Asserti
     (ts.isIdentifier(e) && e.text === 'expect') || (ts.isPropertyAccessExpression(e) && e.name.text === 'soft' && ts.isIdentifier(e.expression) && e.expression.text === 'expect')
   const subject = on.arguments[0]
   if (!isExpect || !subject) return null
-  return { subject, modifiers, matcher, args: node.arguments, consts }
+  return { subject, modifiers, matcher, args: node.arguments, env }
 }
 
 // ---- Showing an assertion ----------------------------------------------------
@@ -414,8 +544,8 @@ function line(a: Assertion): string {
 }
 
 function show(a: Assertion): string {
-  const args = a.args.map((arg) => render(arg, a.consts)).join(', ')
-  return [render(a.subject, a.consts), ...a.modifiers, a.matcher, args].filter((p) => p !== '').join(' ')
+  const args = a.args.map((arg) => render(arg, a.env)).join(', ')
+  return [render(a.subject, a.env), ...a.modifiers, a.matcher, args].filter((p) => p !== '').join(' ')
 }
 
 /** FLAG-2: matchers that pass for almost any result. */
@@ -430,20 +560,25 @@ function weak(a: Assertion): boolean {
   )
 }
 
-/** The node as written, its whitespace collapsed, with the test's consts shown as what they're set to. */
-function render(node: ts.Node, consts: Map<string, ts.Expression>): string {
-  return collapse(substituted(node, consts, new Set()))
+/** The longest a name's value may be to be shown in its place (VIEW-7). */
+const LONGEST = 80
+
+/** The node as written, its whitespace collapsed, with each name shown as what it's set to where that's written and short enough (VIEW-2, VIEW-7). */
+function render(node: ts.Node, env: Env): string {
+  return collapse(substituted(node, env, new Set()))
 }
 
-function substituted(node: ts.Node, consts: Map<string, ts.Expression>, seen: Set<string>): string {
+function substituted(node: ts.Node, env: Env, seen: Set<Binding>): string {
   const text = node.getSourceFile().text
   const swaps: { start: number; end: number; text: string }[] = []
   const visit = (n: ts.Node): void => {
-    if (ts.isIdentifier(n) && consts.has(n.text) && !seen.has(n.text) && isValueUse(n)) {
-      const init = consts.get(n.text)!
-      const inner = substituted(init, consts, new Set([...seen, n.text]))
-      swaps.push({ start: n.getStart(), end: n.getEnd(), text: needsParens(init, n) ? `(${inner})` : inner })
-      return
+    const b = ts.isIdentifier(n) && isValueUse(n) ? env.get(n.text) : isPart(n) ? partOf(n, env, seen) ?? undefined : undefined
+    if (b && !seen.has(b) && !isFunction(b.node)) {
+      const inner = collapse(substituted(b.node, b.env, new Set([...seen, b])))
+      if (inner.length <= LONGEST) {
+        swaps.push({ start: n.getStart(), end: n.getEnd(), text: needsParens(b.node, n as ts.Expression) ? `(${inner})` : inner })
+        return
+      }
     }
     ts.forEachChild(n, visit)
   }
@@ -457,6 +592,19 @@ function substituted(node: ts.Node, consts: Map<string, ts.Expression>, seen: Se
   return out + text.slice(at, node.getEnd())
 }
 
+/** `x.name` or `x[0]` used as a value, not called and not assigned to. */
+function isPart(n: ts.Node): n is ts.PropertyAccessExpression | ts.ElementAccessExpression {
+  if (!ts.isPropertyAccessExpression(n) && !ts.isElementAccessExpression(n)) return false
+  const p = n.parent
+  if ((ts.isCallExpression(p) || ts.isNewExpression(p)) && p.expression === n) return false
+  if (ts.isBinaryExpression(p) && p.left === n && p.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && p.operatorToken.kind <= ts.SyntaxKind.LastAssignment) return false
+  return true
+}
+
+function isFunction(n: ts.Node): boolean {
+  return ts.isArrowFunction(n) || ts.isFunctionExpression(n)
+}
+
 function isValueUse(id: ts.Identifier): boolean {
   const p = id.parent
   if ((ts.isPropertyAccessExpression(p) || ts.isPropertyAssignment(p) || ts.isPropertyDeclaration(p) || ts.isMethodDeclaration(p)) && p.name === id) return false
@@ -464,23 +612,34 @@ function isValueUse(id: ts.Identifier): boolean {
   return !ts.isShorthandPropertyAssignment(p) && !ts.isTypeReferenceNode(p) && !ts.isQualifiedName(p)
 }
 
-/** A const's value used as the object of a property access or call needs parentheses unless it's a simple expression. */
-function needsParens(init: ts.Expression, use: ts.Identifier): boolean {
+/** A value put in a name's place needs parentheses unless it's a simple expression or stands alone where it goes. */
+function needsParens(value: ts.Expression, use: ts.Expression): boolean {
+  const simple =
+    ts.isIdentifier(value) ||
+    ts.isCallExpression(value) ||
+    ts.isPropertyAccessExpression(value) ||
+    ts.isElementAccessExpression(value) ||
+    ts.isParenthesizedExpression(value) ||
+    ts.isArrayLiteralExpression(value) ||
+    ts.isObjectLiteralExpression(value) ||
+    ts.isStringLiteralLike(value) ||
+    ts.isNumericLiteral(value) ||
+    ts.isTemplateExpression(value) ||
+    ts.isNewExpression(value) ||
+    value.kind === ts.SyntaxKind.TrueKeyword ||
+    value.kind === ts.SyntaxKind.FalseKeyword ||
+    value.kind === ts.SyntaxKind.NullKeyword
+  if (simple) return false
   const p = use.parent
-  const object =
-    (ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p) || ts.isCallExpression(p)) && p.expression === use
-  if (!object) return false
-  return !(
-    ts.isIdentifier(init) ||
-    ts.isCallExpression(init) ||
-    ts.isPropertyAccessExpression(init) ||
-    ts.isElementAccessExpression(init) ||
-    ts.isParenthesizedExpression(init) ||
-    ts.isArrayLiteralExpression(init) ||
-    ts.isStringLiteralLike(init) ||
-    ts.isTemplateExpression(init) ||
-    ts.isNewExpression(init)
-  )
+  const alone =
+    ((ts.isCallExpression(p) || ts.isNewExpression(p)) && p.expression !== use) ||
+    ts.isArrayLiteralExpression(p) ||
+    (ts.isPropertyAssignment(p) && p.initializer === use) ||
+    ts.isParenthesizedExpression(p) ||
+    ts.isTemplateSpan(p) ||
+    ts.isSpreadElement(p) ||
+    (ts.isVariableDeclaration(p) && p.initializer === use)
+  return !alone
 }
 
 // ---- Results no test checks (FLAG-3) -----------------------------------------
