@@ -50,6 +50,8 @@ export interface FakeOptions {
   messages?: SDKMessage[]
   /** End with no result message. */
   noResult?: boolean
+  /** Files the implementer writes into its folder. */
+  implementation?: Record<string, string>
 }
 
 export interface Fake {
@@ -104,6 +106,12 @@ export function fakeClaude(options: FakeOptions = {}): Fake {
       }
     }
     if (call.role === 'cheater' && call.report) writeFileSync(call.report, 'Nothing got through.\n')
+    if (call.role === 'implementer') {
+      for (const [file, text] of Object.entries(options.implementation ?? {})) {
+        mkdirSync(dirname(join(call.cwd, file)), { recursive: true })
+        writeFileSync(join(call.cwd, file), text)
+      }
+    }
     if (options.noResult) return
     yield {
       type: 'result',
