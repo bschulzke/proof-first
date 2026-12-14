@@ -53,7 +53,7 @@ describe('the Claude Code adapter', () => {
 
   it("[ADAPT-1] puts the role's skill, the task and the report path in the prompt", async () => {
     const fake = fakeClaude()
-    const s = session('cheater')
+    const s = session('reviewer')
     await adapter(fake).agent.run(s)
     const prompt = fake.calls()[0]!.prompt
     expect(prompt).toContain(s.skill)
@@ -61,7 +61,7 @@ describe('the Claude Code adapter', () => {
     expect(prompt).toContain(s.report)
   })
 
-  it.each(['test-writer', 'cheater'] as const)('[ADAPT-1] sets PROOF_FIRST_ROLE and PROOF_FIRST_REPORT for the %s', async (role) => {
+  it.each(['test-writer', 'reviewer'] as const)('[ADAPT-1] sets PROOF_FIRST_ROLE and PROOF_FIRST_REPORT for the %s', async (role) => {
     const fake = fakeClaude()
     const s = session(role)
     await adapter(fake).agent.run(s)
@@ -72,9 +72,9 @@ describe('the Claude Code adapter', () => {
 
   it('[ADAPT-1] waits for the session to end before resolving', async () => {
     const fake = fakeClaude()
-    const s = session('cheater')
+    const s = session('reviewer')
     await adapter(fake).agent.run(s)
-    expect(readFileSync(s.report, 'utf8')).toBe('Nothing got through.\n')
+    expect(readFileSync(s.report, 'utf8')).toBe('Nothing to report.\n')
   })
 
   it("[ADAPT-1] adds the report's folder to the session's directories", async () => {
@@ -85,13 +85,13 @@ describe('the Claude Code adapter', () => {
   })
 
   it("[ADAPT-1] rejects naming the role and giving Claude Code's message when it can't run", async () => {
-    const failed = adapter(fakeClaude({ fail: 'Claude Code not found D6R' })).agent.run(session('cheater'))
-    await expect(failed).rejects.toThrow(/cheater/)
+    const failed = adapter(fakeClaude({ fail: 'Claude Code not found D6R' })).agent.run(session('reviewer'))
+    await expect(failed).rejects.toThrow(/reviewer/)
     await expect(failed).rejects.toThrow(/Claude Code not found D6R/)
   })
 
   it('[ADAPT-1] rejects naming the role when the session ends without a result', async () => {
-    await expect(adapter(fakeClaude({ noResult: true })).agent.run(session('cheater'))).rejects.toThrow(/cheater/)
+    await expect(adapter(fakeClaude({ noResult: true })).agent.run(session('reviewer'))).rejects.toThrow(/reviewer/)
   })
 
   it("[ADAPT-1] rejects naming the role and giving Claude Code's message when the session ended in an error", async () => {
@@ -135,15 +135,15 @@ describe('the live view', () => {
   it("[LIVE-1] starts every line of a message with the role", async () => {
     const fake = fakeClaude({ messages: [assistant([{ type: 'text', text: 'First line B1Q\nSecond line B2Q' }])] })
     const a = adapter(fake)
-    await a.agent.run(session('cheater'))
-    expect(a.stderr()).toContain('[cheater] First line B1Q\n')
-    expect(a.stderr()).toContain('[cheater] Second line B2Q\n')
+    await a.agent.run(session('reviewer'))
+    expect(a.stderr()).toContain('[reviewer] First line B1Q\n')
+    expect(a.stderr()).toContain('[reviewer] Second line B2Q\n')
   })
 
   it("[LIVE-1] doesn't show a subagent's work", async () => {
     const fake = fakeClaude({ messages: [assistant([{ type: 'text', text: 'Inside a subagent Z5W' }], 'parent-tool')] })
     const a = adapter(fake)
-    await a.agent.run(session('cheater'))
+    await a.agent.run(session('reviewer'))
     expect(a.stderr()).not.toContain('Z5W')
   })
 
@@ -153,7 +153,6 @@ describe('the live view', () => {
     const ran = await cli(p.dir, '--spec', specFile())
     expect(ran.code).toBe(0)
     expect(ran.stderr).toContain('[test-writer] Live from the session P8S')
-    expect(ran.stderr).toContain('[cheater] Live from the session P8S')
   })
 })
 
@@ -181,31 +180,31 @@ describe('permission requests', () => {
     const fake = fakeClaude({ asks: [{ ...ask, decisionReason: 'Not in the allowed tools N2B' }] })
     const t = fakeTerminal('n')
     const a = adapter(fake, t.terminal)
-    await a.agent.run(session('cheater'))
+    await a.agent.run(session('reviewer'))
     const shown = a.stderr().split('\n').filter((l) => l.includes('left-pad-G4H'))
     expect(shown.length).toBeGreaterThan(0)
-    expect(shown.every((l) => l.startsWith('[cheater]'))).toBe(true)
+    expect(shown.every((l) => l.startsWith('[reviewer]'))).toBe(true)
     expect(a.stderr()).toContain('Not in the allowed tools N2B')
     expect(t.menus).toHaveLength(1)
-    expect(t.menus[0]!.question).toMatch(/^\[cheater\].*Allow\?/)
+    expect(t.menus[0]!.question).toMatch(/^\[reviewer\].*Allow\?/)
     expect(t.menus[0]!.choices).toEqual(['Allow', 'Deny'])
     expect(t.menus[0]!.initial).toBe(1)
   })
 
   const vitestRule = { type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'npx vitest run:*' }], behavior: 'allow', destination: 'localSettings' }
-  const always = { ...ask, suggestions: [vitestRule, { type: 'addDirectories', directories: ['/tmp/cheat-logs-L2V'], destination: 'projectSettings' }] }
+  const always = { ...ask, suggestions: [vitestRule, { type: 'addDirectories', directories: ['/tmp/review-logs-L2V'], destination: 'projectSettings' }] }
 
   it('[ASK-1] offers Always allow, naming each rule and folder exactly, with Deny highlighted at first', async () => {
     const fake = fakeClaude({ asks: [always] })
     const t = fakeTerminal('Deny')
-    await adapter(fake, t.terminal).agent.run(session('cheater'))
-    expect(t.menus[0]!.choices).toEqual(['Allow', 'Always allow Bash(npx vitest run:*), access to /tmp/cheat-logs-L2V for the rest of this run', 'Deny'])
+    await adapter(fake, t.terminal).agent.run(session('reviewer'))
+    expect(t.menus[0]!.choices).toEqual(['Allow', 'Always allow Bash(npx vitest run:*), access to /tmp/review-logs-L2V for the rest of this run', 'Deny'])
     expect(t.menus[0]!.initial).toBe(2)
   })
 
   it('[ASK-1] Always allow allows it and applies the rules to this session only, never to a settings file', async () => {
     const fake = fakeClaude({ asks: [always] })
-    await adapter(fake, fakeTerminal('Always allow Bash(npx vitest run:*), access to /tmp/cheat-logs-L2V for the rest of this run').terminal).agent.run(session('cheater'))
+    await adapter(fake, fakeTerminal('Always allow Bash(npx vitest run:*), access to /tmp/review-logs-L2V for the rest of this run').terminal).agent.run(session('reviewer'))
     const [given] = fake.calls()[0]!.answers
     expect(given?.behavior).toBe('allow')
     const updates = given?.behavior === 'allow' ? given.updatedPermissions ?? [] : []
@@ -216,12 +215,12 @@ describe('permission requests', () => {
 
   it('[ASK-1] what was always allowed is allowed in every later session of the run', async () => {
     const fake = fakeClaude({ asks: [always] })
-    const a = adapter(fake, fakeTerminal('Always allow Bash(npx vitest run:*), access to /tmp/cheat-logs-L2V for the rest of this run', 'Deny').terminal)
+    const a = adapter(fake, fakeTerminal('Always allow Bash(npx vitest run:*), access to /tmp/review-logs-L2V for the rest of this run', 'Deny').terminal)
     await a.agent.run(session('test-writer'))
-    await a.agent.run(session('cheater'))
+    await a.agent.run(session('reviewer'))
     const later = fake.calls()[1]!.options
     expect(later.allowedTools).toContain('Bash(npx vitest run:*)')
-    expect(later.additionalDirectories).toContain('/tmp/cheat-logs-L2V')
+    expect(later.additionalDirectories).toContain('/tmp/review-logs-L2V')
     expect(fake.calls()[0]!.options.allowedTools).not.toContain('Bash(npx vitest run:*)')
   })
 
@@ -229,7 +228,7 @@ describe('permission requests', () => {
     const fake = fakeClaude({ asks: [always] })
     const a = adapter(fake, fakeTerminal('Allow', 'Deny').terminal)
     await a.agent.run(session('test-writer'))
-    await a.agent.run(session('cheater'))
+    await a.agent.run(session('reviewer'))
     const [given] = fake.calls()[0]!.answers
     expect(given?.behavior === 'allow' && given.updatedPermissions).toBeFalsy()
     expect(fake.calls()[1]!.options.allowedTools).not.toContain('Bash(npx vitest run:*)')
@@ -240,7 +239,7 @@ describe('permission requests', () => {
       asks: [{ ...ask, suggestions: [{ type: 'setMode', mode: 'bypassPermissions', destination: 'session' }, { ...vitestRule, behavior: 'deny' }] }],
     })
     const t = fakeTerminal('Deny')
-    await adapter(fake, t.terminal).agent.run(session('cheater'))
+    await adapter(fake, t.terminal).agent.run(session('reviewer'))
     expect(t.menus[0]!.choices).toEqual(['Allow', 'Deny'])
   })
 
@@ -267,7 +266,7 @@ describe('permission requests', () => {
     }
     const a = adapter(fake, terminal)
     const first = a.agent.run(session('test-writer'))
-    const second = a.agent.run(session('cheater'))
+    const second = a.agent.run(session('reviewer'))
     await new Promise((r) => setTimeout(r, 20))
     expect(order).toHaveLength(1)
     release!()
@@ -304,13 +303,13 @@ describe('permission requests', () => {
 describe('permission modes', () => {
   it('[PERM-1] the adapter runs the session with the given permission mode', async () => {
     const fake = fakeClaude()
-    await adapter(fake).agent.run(session('cheater', { permissionMode: 'plan' }))
+    await adapter(fake).agent.run(session('reviewer', { permissionMode: 'plan' }))
     expect(fake.calls()[0]!.options.permissionMode).toBe('plan')
   })
 
   it("[PERM-1] manual is Claude Code's default mode", async () => {
     const fake = fakeClaude()
-    await adapter(fake).agent.run(session('cheater', { permissionMode: 'manual' }))
+    await adapter(fake).agent.run(session('reviewer', { permissionMode: 'manual' }))
     expect(fake.calls()[0]!.options.permissionMode).toBe('default')
   })
 
@@ -326,7 +325,7 @@ describe('permission modes', () => {
     const ran = await cli(p.dir, 'loop', '--spec', specFile())
     expect(ran.code).toBe(0)
     const calls = fake.calls()
-    expect(calls.map((c) => c.role)).toEqual(['test-writer', 'cheater'])
+    expect(calls.map((c) => c.role)).toEqual(['test-writer'])
     for (const c of calls) {
       expect(c.options.permissionMode).toBe('acceptEdits')
       expect(c.options.allowedTools?.[0]).toMatch(/^Bash\(node test\/run\.mjs\b/)
@@ -339,7 +338,7 @@ describe('permission modes', () => {
     const ran = await cli(p.dir, 'loop', '--permission-mode', 'bypassPermissions', '--spec', specFile())
     expect(ran.code).toBe(0)
     const calls = fake.calls()
-    expect(calls).toHaveLength(2)
+    expect(calls).toHaveLength(1)
     for (const c of calls) expect(c.options.permissionMode).toBe('bypassPermissions')
   })
 
@@ -366,7 +365,7 @@ describe('proof-first loop', () => {
     const p = loopProject()
     const ran = await cli(p.dir, 'loop', '--spec', specFile())
     expect(ran.code).toBe(0)
-    expect(fake.calls().map((c) => c.role)).toEqual(['test-writer', 'cheater'])
+    expect(fake.calls().map((c) => c.role)).toEqual(['test-writer'])
     expect(filesIn(p.dir)['proof/criteria/add.md']).toBe(CRITERIA)
     expect(ran.stdout).toMatch(/^git commit -S --trailer "Proof-Approved: [0-9a-f]{64}"$/m)
   })

@@ -6,7 +6,7 @@ import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CRITERIA, RUNNER, STUB, runner } from './helpers/fixture.js'
-import { type Play, fakeAgent, firstTestWriter, gapsFound, loopProject, loopWith, nothingFound, specFile, usualAgent, writeIn } from './helpers/loop.js'
+import { type Play, fakeAgent, firstTestWriter, loopProject, loopWith, specFile, usualAgent, writeIn } from './helpers/loop.js'
 
 const ADD_2 = '\n## ADD-2: Adding a positive and a negative\n\n2 plus -3 is -1.\n'
 
@@ -49,7 +49,11 @@ function viewIn(stdout: string): string {
 describe('the view in the loop', () => {
   it('[VIEW-1] prints the view of the tests at the end, after the rest of the summary and just before the approval command', async () => {
     const p = loopProject()
-    const fake = fakeAgent({ 'test-writer': [withVitest, fixingWithVitest], cheater: [gapsFound] })
+    const both: Play = (dir, session) => {
+      withVitest(dir, session)
+      fixingWithVitest(dir, session)
+    }
+    const fake = fakeAgent({ 'test-writer': [both] })
     const ran = await loopWith(fake.agent, p.dir, specFile())
     expect(ran.code).toBe(0)
     expect(viewIn(ran.stdout)).toBe(
@@ -68,7 +72,7 @@ describe('the view in the loop', () => {
       ].join('\n'),
     )
     const at = ran.stdout.indexOf('What the tests check:')
-    for (const before of ['Criteria added or changed:', 'Criteria: ', 'Tests: ', 'Gaps the cheater found:']) {
+    for (const before of ['Criteria added or changed:', 'Criteria: ', 'Tests: ']) {
       expect(ran.stdout.indexOf(before)).toBeGreaterThan(-1)
       expect(ran.stdout.indexOf(before)).toBeLessThan(at)
     }
@@ -81,7 +85,7 @@ describe('the view in the loop', () => {
       withVitest(dir, session)
       writeIn(dir, { 'test/run.mjs': runner([['[ADD-1] adds two numbers', 2, 3, 5], ['no tag here', 1, 1, 2]]) })
     }
-    const ran = await loopWith(fakeAgent({ 'test-writer': [untagged], cheater: [nothingFound] }).agent, p.dir, specFile())
+    const ran = await loopWith(fakeAgent({ 'test-writer': [untagged]}).agent, p.dir, specFile())
     expect(ran.code).toBe(1)
     expect(ran.stdout.indexOf('[TRACE-2]')).toBeGreaterThan(-1)
     expect(ran.stdout.indexOf('[TRACE-2]')).toBeLessThan(ran.stdout.indexOf('What the tests check:'))
@@ -108,7 +112,7 @@ describe('the view in the loop', () => {
         'test/add.test.ts': vitestFile("it('[ADD-1] is something', () => {\n  expect(add(1, 1)).toBeDefined()\n})\n"),
       })
     }
-    const ran = await loopWith(fakeAgent({ 'test-writer': [weak], cheater: [nothingFound] }).agent, p.dir, specFile())
+    const ran = await loopWith(fakeAgent({ 'test-writer': [weak]}).agent, p.dir, specFile())
     expect(ran.code).toBe(0)
     expect(ran.stdout).not.toContain('Findings:')
     const view = viewIn(ran.stdout)
@@ -123,7 +127,7 @@ describe('the view in the loop', () => {
       withVitest(dir, session)
       rmSync(join(dir, 'test/old.test.ts'))
     }
-    const ran = await loopWith(fakeAgent({ 'test-writer': [removing], cheater: [nothingFound] }).agent, p.dir, specFile())
+    const ran = await loopWith(fakeAgent({ 'test-writer': [removing]}).agent, p.dir, specFile())
     expect(ran.code).toBe(0)
     const view = viewIn(ran.stdout)
     expect(view).toContain('  adds negatives\n')
@@ -133,17 +137,17 @@ describe('the view in the loop', () => {
 
   it('[VIEW-4] shows only the criteria that changed since the last commit', async () => {
     const p = loopProject({ files: { 'src/add.js': STUB, 'proof/criteria/add.md': CRITERIA, 'test/run.mjs': RUNNER, 'test/add.test.ts': vitestFile(NEGATIVES) } })
-    const ran = await loopWith(fakeAgent({ 'test-writer': [fixingWithVitest], cheater: [nothingFound] }).agent, p.dir, specFile())
+    const ran = await loopWith(fakeAgent({ 'test-writer': [fixingWithVitest]}).agent, p.dir, specFile())
     expect(ran.code).toBe(0)
     expect(viewIn(ran.stdout)).toBe(['What the tests check:', '', 'ADD-2: Adding a positive and a negative (new)', '  adds a positive and a negative', '    add(2, -3) toBe -1', '', ''].join('\n'))
   })
 
   it('[VIEW-1] is not built by a session', async () => {
     const p = loopProject()
-    const fake = fakeAgent({ 'test-writer': [withVitest], cheater: [nothingFound] })
+    const fake = fakeAgent({ 'test-writer': [withVitest]})
     const ran = await loopWith(fake.agent, p.dir, specFile())
     expect(ran.code).toBe(0)
-    expect(fake.roles()).toEqual(['test-writer', 'cheater'])
+    expect(fake.roles()).toEqual(['test-writer'])
     expect(viewIn(ran.stdout)).toContain('    add(-2, -3) toBe -5\n')
   })
 })

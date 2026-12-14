@@ -38,7 +38,7 @@ writes a settings file that `check` reads as: test command
 `node test/run.mjs`, exactly as given; the key in `key.pub` as the only
 approver; protected paths `.github/`, `.claude/`, `CLAUDE.md`,
 `AGENTS.md` and the test runner paths from SET-5; the exempt paths from SET-4; the gates
-from SET-6; and every other setting at its default.
+from SET-6; mutation testing as SET-7 says; and every other setting at its default.
 
 ## SET-2: The test command is required
 
@@ -62,15 +62,18 @@ The settings file's `exemptPaths` is `docs/`, `**/*.md`,
 that can change how the app builds or runs, such as `package.json`, stay
 app code.
 
-## SET-5: The test runner's settings and setup files are protected
+## SET-5: The test runner's and mutation tool's settings are protected
 
 The settings file's protected paths include `**/vitest.config.*`,
 `**/vitest.workspace.*`, `**/vite.config.*`, `**/jest.config.*`,
 `**/vitest.setup.*`, `**/jest.setup.*` and `**/setupTests.*`, whether or not
 those files exist yet, because they decide which tests run and what
-`expect` does. So `vitest.config.ts`, `web/vite.config.mts`,
-`jest.config.cjs` and `src/setupTests.ts` are protected, and `src/add.js`
-and `package.json` are not.
+`expect` does. They also include StrykerJS's settings files,
+`**/stryker.config.*`, `**/stryker.conf.*`, `**/.stryker.config.*` and
+`**/.stryker.conf.*`, because they decide which files mutation testing
+changes. So `vitest.config.ts`, `web/vite.config.mts`, `jest.config.cjs`,
+`src/setupTests.ts`, `stryker.config.mjs` and `web/.stryker.conf.json` are
+protected, and `src/add.js` and `package.json` are not.
 
 ## SET-6: init writes gates for secrets, and for types, lint and audit in npm projects
 
@@ -87,6 +90,16 @@ The settings file always has `gates` (GATE-1 in `check.md`). With a
 Every project, npm or not, then gets `secrets`,
 `npx --yes secretlint@14 "**/*"`, last. The gates don't depend on
 `--test-command`.
+
+## SET-7: Vitest projects get mutation testing
+
+A project whose root `package.json` lists `vitest` in `dependencies` or
+`devDependencies` and that has a `package-lock.json` gets `mutation` set
+(MUT-1 in `check.md`), whether or not `--test-command` is given. Its
+command installs the locked dependencies with `npm ci`, stops if that
+fails, then runs StrykerJS with its Vitest runner and its JSON reporter.
+Its report is `reports/mutation/mutation.json`, where that reporter
+writes, and its threshold is 80. Any other project gets `mutation: null`.
 
 ## KEY-1: The approver key comes from `--approver` or from git's signing key
 

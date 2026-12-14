@@ -76,8 +76,7 @@ export const fakeDeps = (): { query?: QueryFn } => (current ? { query: current.q
 /**
  * A fake query(). It records each session, makes any permission requests,
  * then does what the role asks: the test-writer writes criteria, tests and a
- * stub into its folder, the cheater writes a report saying nothing got
- * through, the reviewer writes its review. With idle, the test-writer writes nothing.
+ * stub into its folder, the reviewer writes its review. With idle, the test-writer writes nothing.
  */
 export function fakeClaude(options: FakeOptions = {}): Fake {
   const calls: Call[] = []
@@ -112,7 +111,6 @@ export function fakeClaude(options: FakeOptions = {}): Fake {
         writeFileSync(join(call.cwd, file), text)
       }
     }
-    if (call.role === 'cheater' && call.report) writeFileSync(call.report, 'Nothing got through.\n')
     if (call.role === 'implementer') {
       for (const [file, text] of Object.entries(options.implementation ?? {})) {
         mkdirSync(dirname(join(call.cwd, file)), { recursive: true })

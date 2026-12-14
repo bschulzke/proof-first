@@ -61,7 +61,7 @@ The note is everything else in the file, as written. When it's empty or
 holds only whitespace, or the editor exits with a code other than 0, no
 session runs and the loop asks `What next?` again. Otherwise one
 test-writer session runs in the working tree, with the spec and the note,
-each exactly as written, in its task. No cheater session runs. Then the
+each exactly as written, in its task. Then the
 loop prints its summary again, as STOP-1 says, counting from the start as
 before and with this session's report as the last test-writer report, and
 asks `What next?` again. The developer can ask for a revision as many
@@ -103,7 +103,7 @@ or `implement` was given (PERM-1). Its task names the criteria folder,
 the test paths, the protected paths the test command and each gate's name and
 command (GATE-1) from the settings, and says to make the tests and the
 gates pass without changing the protected files, and to say in its report
-when a test or criterion looks wrong instead of changing it. The skill says the same. No test-writer or cheater session
+when a test or criterion looks wrong instead of changing it. The skill says the same. No test-writer session
 runs after it; only the reviewer (REV-1) may.
 
 ## IMPL-3: After the implementer, the loop checks its work
@@ -118,8 +118,8 @@ put back, each test that fails, by name, then
 wrote one. A test run that gives no results counts as failing, saying why.
 It exits 0
 when every test passes, no protected file was put back, every gate passes
-(IMPL-4), and the review finds no security problem
-(REV-2), and 1 otherwise. It makes no commit and stages nothing: the implementer's work
+(IMPL-4), mutation testing has no finding (IMPL-5), and the review finds no
+security problem (REV-2), and 1 otherwise. It makes no commit and stages nothing: the implementer's work
 stays in the working tree for the developer.
 
 ## IMPL-4: After the tests, the gates run too
@@ -129,6 +129,21 @@ approval runs as GATE-1 says, each on a fresh copy of the working tree's
 files, new files the implementer added included, tracked or not.
 proof-first prints each gate that fails, by name, with the last lines of
 its output. Every gate runs even when the tests or an earlier gate fail.
+
+## IMPL-5: Mutation testing runs after the gates
+
+When the settings committed at the approval set up mutation testing, and
+every test passes with no protected file put back, mutation testing runs
+after the gates, as MUT-1 and MUT-2 in `check.md` say, on a fresh copy of
+the working tree's files. Only mutants in files that differ between the
+approval commit and the working tree count. When it gives a score,
+proof-first prints `Mutation score: <score>% (threshold <threshold>%)`,
+the score shown as MUT-1 shows it. It prints each MUT finding, and any MUT
+finding makes it exit 1. When no changed file appears in the report, it
+says mutation testing was skipped and why, and that alone doesn't change
+the exit code. When the tests fail, a protected file was put back, or the
+settings have no mutation testing, it doesn't run. The reviewer (REV-1)
+runs whatever mutation testing finds.
 
 ## REV-1: A reviewer reads the change without changing anything
 

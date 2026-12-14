@@ -79,16 +79,7 @@ export function writeIn(dir: string, files: Record<string, string>): void {
 export const firstTestWriter: Play = (dir) =>
   writeIn(dir, { 'proof/criteria/add.md': CRITERIA, 'test/run.mjs': RUNNER, 'src/add.js': STUB })
 
-export const GAP_1 = '- [ADD-1] returns a + b only when both are positive, and no test adds a positive to a negative.'
-export const GAP_2 = '- [ADD-1] returns 5 for 2 and 3 without adding.'
-
-/** A cheater that reports two gaps. */
-export const gapsFound: Play = (_dir, session) => writeFileSync(session.report, `Two cheats got through.\n${GAP_1}\n${GAP_2}\n`)
-
-/** A cheater that reports nothing got through. */
-export const nothingFound: Play = (_dir, session) => writeFileSync(session.report, 'Nothing got through.\n')
-
-/** A second test-writer that adds a criterion and a test. */
+/** A second test-writer, as after a revision, that adds a criterion and a test. */
 export const fixingTestWriter: Play = (dir, session) => {
   writeIn(dir, {
     'proof/criteria/add.md': CRITERIA + '\n## ADD-2: Adding a positive and a negative\n\n2 plus -3 is -1.\n',
@@ -116,7 +107,7 @@ export const cleanReview: Play = (_dir, session) => writeFileSync(session.report
  */
 export function fakeAgent(plays: Partial<Record<Role, Play[]>> = {}): Fake {
   const seen: Seen[] = []
-  const used: Record<Role, number> = { 'test-writer': 0, cheater: 0, implementer: 0, reviewer: 0 }
+  const used: Record<Role, number> = { 'test-writer': 0, implementer: 0, reviewer: 0 }
   const agent: AgentAdapter = {
     async run(session) {
       seen.push({ session: { ...session }, files: filesIn(session.dir), hasGit: existsSync(join(session.dir, '.git')), branch: branchOf(session.dir) })
@@ -127,9 +118,9 @@ export function fakeAgent(plays: Partial<Record<Role, Play[]>> = {}): Fake {
   return { agent, seen, roles: () => seen.map((s) => s.session.role) }
 }
 
-/** The usual run: a first test-writer, a cheater who finds gaps, and a fixing test-writer. */
+/** The usual run: one test-writer. */
 export function usualAgent(): Fake {
-  return fakeAgent({ 'test-writer': [firstTestWriter, fixingTestWriter], cheater: [gapsFound] })
+  return fakeAgent({ 'test-writer': [firstTestWriter] })
 }
 
 function branchOf(dir: string): string | null {
