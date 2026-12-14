@@ -2,7 +2,7 @@ import { CheckError, hashWithRules, runCheck } from './check.js'
 import { Repo } from './git.js'
 import { init } from './init.js'
 import type { QueryFn } from './claude.js'
-import { approve, loop, review } from './loop.js'
+import { approve, implement, loop, review } from './loop.js'
 import type { CheckReport } from './types.js'
 
 export type { Io } from './types.js'
@@ -25,7 +25,11 @@ const USAGE = `Usage:
                                                    with Claude Code, and stop for your approval. Without --spec, git's
                                                    editor opens for the spec. Sessions run with <mode>: acceptEdits
                                                    (the default), auto, bypassPermissions, manual, dontAsk or plan.
-                                                   "proof-first loop" does the same.
+                                                   "proof-first loop" does the same. At the end, pick Approve to
+                                                   make the signed approval commit and start the implementer.
+  proof-first implement [--permission-mode <mode>]
+                                                   Start the implementer on the signed approval commit at HEAD,
+                                                   then run the approved tests on what it built
 
 Exit codes: 0 no findings, 1 findings, 2 the command couldn't run.
 `
@@ -44,6 +48,7 @@ export async function main(argv: string[], io: Io, deps: { query?: QueryFn } = {
   if (command === 'loop') return loop(rest, io, deps.query)
   if (command === 'approve') return approve(rest, io)
   if (command === 'review') return review(rest, io)
+  if (command === 'implement') return implement(rest, io, deps.query)
   let options: Map<string, string>
   try {
     options = readOptions(rest, command === 'check' ? ['base', 'head'] : ['base'])

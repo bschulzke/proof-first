@@ -1,17 +1,19 @@
 // The loop: turns a spec into criteria and failing tests in the developer's
-// working tree, with one cheater round, and stops for their approval. It
-// never touches git: branches and commits are the developer's.
-// Criteria: proof/criteria/loop.md.
+// working tree, with one cheater round, and stops for their approval. On
+// Approve it makes the signed approval commit and runs the implementer;
+// otherwise branches and commits are the developer's.
+// Criteria: proof/criteria/loop.md, proof/criteria/implement.md.
 
 import { spawn } from 'node:child_process'
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { claudeCode, type QueryFn } from './claude.js'
-import { hashWithRules, protectedHash, readCriteria, testCommit } from './check.js'
+import { hashWithRules, protectedEntries, protectedHash, readCriteria, testCommit, verifySignature } from './check.js'
+import { approvalTrailer } from './approval.js'
 import type { Io } from './cli.js'
-import { CONFIG_FILE, ConfigError, matches, parseConfig } from './config.js'
+import { CONFIG_FILE, ConfigError, isProtected, matches, parseConfig } from './config.js'
 import { Repo, cleanEnv, run } from './git.js'
 import { checkRed } from './red.js'
 import { checkTrace } from './trace.js'
@@ -42,6 +44,14 @@ const NOTES = [
 ]
 const EDITOR_FILE = `\n${NOTES.join('\n')}\n`
 
+/** The note in the revision's editor file, left out of what the developer writes (REVISE-1). */
+const REVISION_NOTE = '<!-- proof-first: write what to change in the criteria and tests, then save and quit. An empty note changes nothing. -->'
+
+/** PICK-1: the choices at the approval stop. Quit, the last, is highlighted at first. */
+const CHOICES = ['Approve', 'Request a revision', 'Quit']
+const APPROVE = 0
+const REVISE = 1
+
 /** Runs the loop. Resolves to the exit code. */
 export async function runLoop(options: LoopOptions): Promise<number> {
   let work: string | null = null
@@ -49,8 +59,16 @@ export async function runLoop(options: LoopOptions): Promise<number> {
   let edited: string | null = null
   let written = false
   let code = 2
-  // BUSY-1: the spinner, from when the loop has the spec until it ends.
+  // BUSY-1: the spinner, from when the loop has the spec until it ends, but not
+  // while a question, the editor or git commit has the terminal.
   let stopBusy: (() => void) | undefined
+  const busy = () => {
+    stopBusy ??= options.terminal?.busy()
+  }
+  const quiet = () => {
+    stopBusy?.()
+    stopBusy = undefined
+  }
   try {
     const mode = options.permissionMode ?? 'acceptEdits'
     if (!PERMISSION_MODES.includes(mode)) throw new Stop(`Unknown permission mode "${mode}". Use one of: ${PERMISSION_MODES.join(', ')}.`)
@@ -77,7 +95,7 @@ export async function runLoop(options: LoopOptions): Promise<number> {
       spec = await editSpec(edited, options.cwd, root)
       written = true
     }
-    stopBusy = options.terminal?.busy()
+    busy()
 
     work = await realpath(await mkdtemp(join(tmpdir(), 'proof-first-loop-')))
     const snapshots = await Snapshots.create(join(work, 'snapshots'), root)
@@ -114,18 +132,62 @@ export async function runLoop(options: LoopOptions): Promise<number> {
       last = await snapshots.take()
     }
 
-    // STOP-1
-    options.stderr('proof-first: running the tests on a copy of the working tree…\n')
-    const summary = await summarize({ repo: snapshots.repo, root, config, start, first, last, gaps, lastReport })
-    options.stdout(summary.text)
-    code = summary.findings === 0 ? 0 : 1
-    return code
+    // STOP-1, PICK-1: the summary, then what next, until the developer approves or quits.
+    const stop = async () => {
+      options.stderr('proof-first: running the tests on a copy of the working tree…\n')
+      const summary = await summarize({ repo: snapshots.repo, root, config, start, first, last, gaps, lastReport })
+      options.stdout(summary.text)
+      code = summary.findings === 0 ? 0 : 1
+      return summary
+    }
+    let summary = await stop()
+    for (;;) {
+      quiet()
+      const picked = options.terminal ? await options.terminal.choose('What next?', CHOICES, CHOICES.length - 1) : null
+
+      if (picked === APPROVE) {
+        // SIGN-1
+        const changed = await snapshots.repo.text(['diff', '--name-only', '-z', '--no-renames', start, last, '--'])
+        const sessionFiles = changed.split('\0').filter((p) => p !== '' && !isProtected(config, p))
+        const approval = await commitApproval(root, config, summary.hash, sessionFiles)
+        if (approval === null) {
+          code = 2
+          options.stderr("proof-first: the approval commit wasn't made, so the implementer didn't start.\n")
+          options.stdout(quitHint(summary.hash))
+          return code
+        }
+        // IMPL-2, IMPL-3
+        busy()
+        code = await implementAndCheck({ root, config, approval, sessions, snapshots, io: options })
+        return code
+      }
+
+      if (picked === REVISE) {
+        // REVISE-1
+        const note = await editNote(options, root)
+        if (note === null) continue
+        busy()
+        try {
+          options.stderr('proof-first: the test-writer is revising the criteria and tests…\n')
+          lastReport = (await sessions.run('test-writer', root, writerTask(spec, config, [], note.text))).report
+        } finally {
+          await rm(dirname(note.file), { recursive: true, force: true })
+        }
+        last = await snapshots.take()
+        summary = await stop()
+        continue
+      }
+
+      // QUIT-1: Quit, a cancelled question, or no terminal.
+      options.stdout(quitHint(summary.hash))
+      return code
+    }
   } catch (error) {
     if (error instanceof Stop) options.stderr(`proof-first: ${error.message}\n`)
     else options.stderr(`proof-first: the loop stopped on an unexpected error: ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`)
     return code
   } finally {
-    stopBusy?.()
+    quiet()
     // ROLE-2: no session folder is left behind.
     if (work) await rm(work, { recursive: true, force: true })
     // EDIT-1: a written spec is kept when the loop stops on an error, so it isn't lost.
@@ -276,23 +338,50 @@ async function confirmChanges(root: string, specInTree: string | null, options: 
 
 /** EDIT-1: opens git's editor on a new file and resolves to everything written in it but the notes. */
 async function editSpec(file: string, cwd: string, root: string): Promise<string> {
-  const editor = await gitEditor(root)
   await writeFile(file, EDITOR_FILE)
+  const result = await openEditor(file, cwd, root)
+  if (result !== '') throw new Stop(`The editor ${result}, so there's no spec.`)
+  // Text typed on any line counts, so a spec typed under the notes isn't lost.
+  const spec = withoutLines(await readFile(file, 'utf8'), NOTES)
+  if (spec.trim() === '') throw new Stop('Cancelled: the spec is empty.')
+  return spec
+}
+
+/**
+ * REVISE-1: opens git's editor on a new file for the revision note. Resolves
+ * to the note and its file, or null when the note is empty or the editor failed.
+ */
+async function editNote(options: LoopOptions, root: string): Promise<{ text: string; file: string } | null> {
+  const file = join(await mkdtemp(join(tmpdir(), 'proof-first-revision-')), 'revision.md')
+  await writeFile(file, `\n${REVISION_NOTE}\n`)
+  const result = await openEditor(file, options.cwd, root)
+  const text = result === '' ? withoutLines(await readFile(file, 'utf8'), [REVISION_NOTE]) : ''
+  if (result !== '' || text.trim() === '') {
+    await rm(dirname(file), { recursive: true, force: true })
+    options.stderr(`proof-first: ${result !== '' ? `the editor ${result}` : 'the note is empty'}, so nothing was revised.\n`)
+    return null
+  }
+  return { text, file }
+}
+
+/** Runs git's editor on a file, with proof-first's own standard streams. Resolves to '' or what went wrong. */
+async function openEditor(file: string, cwd: string, root: string): Promise<string> {
+  const editor = await gitEditor(root)
   // Run the way git runs it, so an editor command with arguments works.
   const result = await new Promise<string>((done) => {
     const child = spawn('sh', ['-c', `${editor} "$@"`, editor, file], { cwd, env: cleanEnv(), stdio: 'inherit' })
     child.on('error', (error) => done(`couldn't start: ${error.message}`))
     child.on('close', (code, signal) => done(code === 0 ? '' : `exited with ${code === null ? `signal ${signal}` : `code ${code}`}`))
   })
-  if (result !== '') throw new Stop(`The editor (${editor}) ${result}, so there's no spec.`)
-  const text = await readFile(file, 'utf8')
-  // Text typed on any line counts, so a spec typed under the notes isn't lost.
-  const spec = text
+  return result === '' ? '' : `(${editor}) ${result}`
+}
+
+/** The text without the lines that are exactly one of these. */
+function withoutLines(text: string, lines: string[]): string {
+  return text
     .split('\n')
-    .filter((line) => !NOTES.includes(line.replace(/\r$/, '')))
+    .filter((line) => !lines.includes(line.replace(/\r$/, '')))
     .join('\n')
-  if (spec.trim() === '') throw new Stop('Cancelled: the spec is empty.')
-  return spec
 }
 
 /**
@@ -310,7 +399,7 @@ async function gitEditor(root: string): Promise<string> {
   return named.stdout.toString('utf8').trim()
 }
 
-function writerTask(spec: string, config: ProofConfig, gaps: string[] = []): string {
+function writerTask(spec: string, config: ProofConfig, gaps: string[] = [], note?: string): string {
   const parts = [
     "Write acceptance criteria and failing tests for the developer's spec below.",
     "Criteria and tests already in the working tree are what was asked for before. The spec may add to them or change them: change an existing criterion and its tests in place, keeping its ID, and remove a criterion and its tests only when the spec drops it.",
@@ -318,6 +407,7 @@ function writerTask(spec: string, config: ProofConfig, gaps: string[] = []): str
     `The developer's spec, exactly as written:\n\n${spec}`,
   ]
   if (gaps.length > 0) parts.push(`A cheater got wrong code past your tests. Close these gaps, as the cheater wrote them:\n\n${gaps.join('\n')}`)
+  if (note !== undefined) parts.push(`The developer read your criteria and tests and asks for these changes, exactly as written:\n\n${note}`)
   return parts.join('\n\n')
 }
 
@@ -347,7 +437,7 @@ interface SummaryInput {
 }
 
 /** STOP-1: what the developer reads before approving, and how many findings there are. */
-async function summarize(input: SummaryInput): Promise<{ text: string; findings: number }> {
+async function summarize(input: SummaryInput): Promise<{ text: string; findings: number; hash: string }> {
   const { repo, config, start, first, last } = input
   const findings: Finding[] = []
   const lines: string[] = ['Criteria and tests for your approval are in the working tree.', '']
@@ -389,8 +479,9 @@ async function summarize(input: SummaryInput): Promise<{ text: string; findings:
   // VIEW-1: what the tests check, read from a copy of the working tree's files. Its flags aren't findings.
   lines.push(...(await viewOf(repo, config, last, 'criteria' in atLast ? atLast.criteria : [], input.root)).trimEnd().split('\n'), '')
 
-  lines.push('To approve, read the criteria and tests, then commit them with:', approveCommand(await hashWithRules(repo.dir, last, start)))
-  return { text: lines.join('\n') + '\n', findings: findings.length }
+  const hash = await hashWithRules(repo.dir, last, start)
+  lines.push('To approve, read the criteria and tests, then commit them with:', approveCommand(hash))
+  return { text: lines.join('\n') + '\n', findings: findings.length, hash }
 }
 
 /** What the tests check in a snapshot, compared with the last commit of the developer's repository (VIEW-1, VIEW-4). */
@@ -421,6 +512,211 @@ function approveCommand(hash: string): string {
     'The hash covers the protected files exactly as they are in the working tree, so the commit must hold them',
     'all, unchanged. If you change one, run proof-first approve for a new command. --trailer needs git 2.32 or newer.',
   ].join('\n')
+}
+
+/** QUIT-1: how to approve later. */
+function quitHint(hash: string): string {
+  return [
+    '',
+    'To approve later, commit the criteria and tests with:',
+    '',
+    `git commit -S --trailer "Proof-Approved: ${hash}"`,
+    '',
+    'then run proof-first implement.',
+    '',
+  ].join('\n')
+}
+
+/**
+ * SIGN-1: commits the protected files and the session files as they are in
+ * the working tree, signed, with the developer's own git settings, and leaves
+ * everything else as it was. Resolves to the commit, or null when git failed.
+ */
+async function commitApproval(root: string, config: ProofConfig, hash: string, sessionFiles: string[]): Promise<string | null> {
+  const status = (await mustRun(root, ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'])).split('\0')
+  const untracked = new Set(status.filter((f) => f.startsWith('?? ')).map((f) => f.slice(3)))
+  const changedProtected = status.filter((f) => f !== '' && isProtected(config, f.slice(3))).map((f) => f.slice(3))
+  // The settings file is always protected and always there, so the commit is never one of all staged changes.
+  const paths = [...new Set([CONFIG_FILE, ...changedProtected, ...sessionFiles])]
+  const newFiles = paths.filter((p) => untracked.has(p))
+  // git commit --only takes only paths git knows, so new files are marked as intended first.
+  if (newFiles.length > 0) await mustRun(root, ['--literal-pathspecs', 'add', '--intent-to-add', '--', ...newFiles])
+  const message = `Approve criteria and tests\n\nProof-Approved: ${hash}`
+  const ok = await new Promise<boolean>((done) => {
+    const child = spawn('git', ['--literal-pathspecs', 'commit', '-q', '-S', '--only', '--allow-empty', '-m', message, '--', ...paths], {
+      cwd: root,
+      env: cleanEnv(),
+      stdio: 'inherit',
+    })
+    child.on('error', () => done(false))
+    child.on('close', (code) => done(code === 0))
+  })
+  if (!ok) {
+    if (newFiles.length > 0) await mustRun(root, ['--literal-pathspecs', 'reset', '-q', '--', ...newFiles])
+    return null
+  }
+  return (await mustRun(root, ['rev-parse', 'HEAD'])).trim()
+}
+
+function implementerTask(config: ProofConfig): string {
+  const protectedPaths = [config.criteria, ...config.tests.paths, ...config.protectedPaths, CONFIG_FILE]
+  return [
+    'Build what the approved criteria describe, so that every approved test passes.',
+    [
+      `- Criteria folder: ${config.criteria}`,
+      `- Test paths: ${config.tests.paths.join(', ')}`,
+      `- Protected paths: ${protectedPaths.join(', ')}`,
+      `- Stub marker: ${config.red.stubMarker}`,
+      `- Test command: ${config.tests.command} (it writes JUnit XML to $PROOF_FIRST_JUNIT, which is set for you)`,
+    ].join('\n'),
+    "Don't add, change or remove the protected files: they are what the developer approved, and proof-first puts back any you touch. If a test or criterion looks wrong, say so in your report instead of changing it.",
+  ].join('\n\n')
+}
+
+interface ImplementInput {
+  root: string
+  /** The settings that say which files are protected and how the tests run. */
+  config: ProofConfig
+  /** The approval commit the protected files are put back to. */
+  approval: string
+  sessions: Sessions
+  snapshots: Snapshots
+  io: Io
+}
+
+/** IMPL-2, IMPL-3: runs the implementer, puts back the protected files, runs the approved tests. Resolves to the exit code. */
+async function implementAndCheck(input: ImplementInput): Promise<number> {
+  const { root, config, approval, sessions, snapshots, io } = input
+  io.stderr('proof-first: the implementer is building it in the working tree…\n')
+  let report: string | null
+  try {
+    report = (await sessions.run('implementer', root, implementerTask(config))).report
+  } catch (error) {
+    const restored = await putBack(root, config, approval, snapshots)
+    if (restored.length > 0) io.stderr(`proof-first: put back the protected files as approved: ${restored.join(', ')}\n`)
+    throw error
+  }
+  const restored = await putBack(root, config, approval, snapshots)
+
+  io.stderr('proof-first: running the approved tests on a copy of the working tree…\n')
+  const outcome = await testCommit(snapshots.repo, config, await snapshots.take(), 'the working tree')
+  const lines: string[] = ['']
+  if (restored.length > 0) {
+    lines.push('Protected files the implementer touched, put back as approved:', ...restored.map((r) => `  ${r}`), '')
+  }
+  let passing = false
+  if ('error' in outcome) lines.push(`The tests can't count as passing: ${outcome.error.message}`)
+  else if (outcome.results.length === 0) lines.push("The tests can't count as passing: the test run reported no tests.")
+  else {
+    const failing = outcome.results.filter((r) => r.status !== 'passed')
+    if (failing.length > 0) lines.push('Failing tests:', ...failing.map((r) => `  ${r.name}`), '')
+    const passed = outcome.results.length - failing.length
+    lines.push(`Tests passing: ${passed} of ${outcome.results.length}`)
+    passing = failing.length === 0
+  }
+  if (report !== null && report.trim() !== '') lines.push('', "The implementer's report:", report.trimEnd())
+  io.stdout(lines.join('\n') + '\n')
+  return passing && restored.length === 0 ? 0 : 1
+}
+
+/** IMPL-3: puts every protected file back as it is at the approval commit. Resolves to each one put back, with what had happened to it. */
+async function putBack(root: string, config: ProofConfig, approval: string, snapshots: Snapshots): Promise<string[]> {
+  const mine = new Repo(root)
+  const approved = protectedEntries(await mine.tree(approval), config)
+  const now = protectedEntries(await snapshots.repo.tree(await snapshots.take()), config)
+  const restored: string[] = []
+  for (const path of [...new Set([...approved.keys(), ...now.keys()])].sort()) {
+    const was = approved.get(path)
+    const is = now.get(path)
+    if (was === is) continue
+    const file = join(root, ...path.split('/'))
+    await rm(file, { force: true })
+    if (was === undefined) {
+      restored.push(`${path} (added)`)
+      continue
+    }
+    const [mode, sha] = was.split(' ') as [string, string]
+    const content = (await mine.blobs([sha])).get(sha)!
+    await mkdir(dirname(file), { recursive: true })
+    if (mode === '120000') await symlink(content.toString('utf8'), file)
+    else {
+      await writeFile(file, content)
+      if (mode === '100755') await chmod(file, 0o755)
+    }
+    restored.push(`${path} (${is === undefined ? 'removed' : 'changed'})`)
+  }
+  return restored
+}
+
+const IMPLEMENT_USAGE = 'Usage: proof-first implement [--permission-mode <mode>]'
+
+/** IMPL-1: "proof-first implement" starts the implementer on the signed approval at HEAD. */
+export async function implement(argv: string[], io: Io, query?: QueryFn): Promise<number> {
+  let mode: string = 'acceptEdits'
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!
+    const match = /^--permission-mode(?:=(.*))?$/s.exec(arg)
+    if (!match) {
+      io.stderr(`proof-first: implement doesn't take ${arg.startsWith('-') ? 'the option' : 'the argument'} "${arg}".\n${IMPLEMENT_USAGE}\n`)
+      return 2
+    }
+    const value = match[1] ?? argv[++i]
+    if (value === undefined || value === '') {
+      io.stderr(`proof-first: --permission-mode needs a value.\n`)
+      return 2
+    }
+    mode = value
+  }
+  if (!(PERMISSION_MODES as readonly string[]).includes(mode)) {
+    io.stderr(`proof-first: unknown permission mode "${mode}". Use one of: ${PERMISSION_MODES.join(', ')}.\n`)
+    return 2
+  }
+
+  let work: string | null = null
+  let stopBusy: (() => void) | undefined
+  try {
+    const root = await repoRoot(io.cwd)
+    const repo = new Repo(root)
+    const head = await repo.resolve('HEAD')
+    if (head === null) throw new Stop("There's no commit at HEAD, so there's no approval to build on.")
+    const settings = await repo.file(head, CONFIG_FILE)
+    if (settings === null) throw new Stop(`There's no ${CONFIG_FILE} committed at HEAD. Run proof-first init and commit its settings first.`)
+    const config = settingsFrom(settings.toString('utf8'))
+    stopBusy = io.terminal?.busy()
+
+    const claimed = approvalTrailer(await repo.text(['log', '-1', '--format=%B', head]))
+    if (claimed === null) {
+      throw new Stop("HEAD isn't an approval commit: its message has no Proof-Approved: line. Commit the criteria and tests with the command proof-first approve prints, then run proof-first implement.")
+    }
+    work = await realpath(await mkdtemp(join(tmpdir(), 'proof-first-implement-')))
+    const signature = await verifySignature(repo, head, config.approvers, work)
+    if (signature !== null) throw new Stop(`The approval commit at HEAD doesn't count: ${signature}.`)
+    const expected = await protectedHash(repo, head, config)
+    if (claimed !== expected) {
+      throw new Stop(`The approval commit at HEAD says Proof-Approved: ${claimed}, but the protected files there hash to ${expected}. Approve them again with the command proof-first approve prints.`)
+    }
+
+    const snapshots = await Snapshots.create(join(work, 'snapshots'), root)
+    const now = protectedEntries(await snapshots.repo.tree(await snapshots.take()), config)
+    const approved = protectedEntries(await repo.tree(head), config)
+    const differ = [...new Set([...approved.keys(), ...now.keys()])].sort().filter((p) => approved.get(p) !== now.get(p))
+    if (differ.length > 0) {
+      const what = (p: string) => (approved.has(p) ? (now.has(p) ? 'changed' : 'removed') : 'added')
+      throw new Stop(
+        `These protected files in the working tree aren't as they are in the approval at HEAD:\n${differ.map((p) => `  ${p} (${what(p)})`).join('\n')}\nPut them back, or approve them again, first.`,
+      )
+    }
+
+    const sessions = new Sessions(claudeCode(io, query), work, mode as PermissionMode, config.tests.command)
+    return await implementAndCheck({ root, config, approval: head, sessions, snapshots, io })
+  } catch (error) {
+    stopBusy?.()
+    io.stderr(`proof-first: ${error instanceof Stop ? error.message : error instanceof Error ? error.stack ?? error.message : String(error)}\n`)
+    return 2
+  } finally {
+    stopBusy?.()
+    if (work) await rm(work, { recursive: true, force: true })
+  }
 }
 
 /** CLI-3: "proof-first approve" prints the command that approves the working tree, and changes nothing. */
