@@ -103,8 +103,9 @@ or `implement` was given (PERM-1). Its task names the criteria folder,
 the test paths, the protected paths the test command and each gate's name and
 command (GATE-1) from the settings, and says to make the tests and the
 gates pass without changing the protected files, and to say in its report
-when a test or criterion looks wrong instead of changing it. The skill says the same. No test-writer session
-runs after it; only the reviewer (REV-1) may.
+when a test or criterion looks wrong instead of changing it. The skill says the same. Only the reviewer
+(REV-1) and, when mutation testing scores below the threshold, the repair
+round (REPAIR-1) run after it.
 
 ## IMPL-3: After the implementer, the loop checks its work
 
@@ -119,7 +120,8 @@ wrote one. A test run that gives no results counts as failing, saying why.
 It exits 0
 when every test passes, no protected file was put back, every gate passes
 (IMPL-4), mutation testing has no finding (IMPL-5), and the review finds no
-security problem (REV-2), and 1 otherwise. It makes no commit and stages nothing: the implementer's work
+security problem (REV-2), and 1 otherwise; after a repair round, REPAIR-3
+says how it exits. It makes no commit and stages nothing: the implementer's work
 stays in the working tree for the developer.
 
 ## IMPL-4: After the tests, the gates run too
@@ -139,7 +141,8 @@ the working tree's files. Only mutants in files that differ between the
 approval commit and the working tree count. When it gives a score,
 proof-first prints `Mutation score: <score>% (threshold <threshold>%)`,
 the score shown as MUT-1 shows it. It prints each MUT finding, and any MUT
-finding makes it exit 1. When no changed file appears in the report, it
+finding makes it exit 1, except that a score below the threshold starts
+the repair round (REPAIR-1). When no changed file appears in the report, it
 says mutation testing was skipped and why, and that alone doesn't change
 the exit code. When the tests fail, a protected file was put back, or the
 settings have no mutation testing, it doesn't run. The reviewer (REV-1)
@@ -169,3 +172,52 @@ but change nothing. A reviewer that writes no report counts as a security
 finding: proof-first says the review didn't finish and exits 1. The
 reviewer's skill says to report in this form, and that it reviews and
 never fixes.
+
+## REPAIR-1: A score below the threshold gets one repair round
+
+When mutation testing (IMPL-5) gives a score below the threshold, and only
+then, one test-writer session runs after the reviewer, at the top of the
+working tree. Its task lists each mutant in the changed files that
+survived (Survived or NoCoverage), as
+`<file>:<line> <mutator> → <replacement>`, and asks for tests that catch
+them, with any criteria they need. The code is done, so the implementer
+doesn't run again, and any file outside the protected files that the
+session adds, changes or removes is put back as it was before the
+session and named. A score at or above the threshold, a MUT-2 finding,
+or a missing or unreadable report starts no repair round. There is never
+a second one.
+
+For example, with a threshold of 80, 3 mutants caught and
+`src/add.js:2 ArithmeticOperator → a - b` surviving, the score is 75% and
+the session's task names that mutant.
+
+## REPAIR-2: Mutation testing runs once more on the repaired tests
+
+After the repair session, the tests run on a copy of the working tree's
+files and mutation testing runs once more, both as before. proof-first
+prints each test that fails, `Tests passing: <passed> of <total>`,
+`Mutation score after repair: <score>% (threshold <threshold>%)`, and,
+under `Accepted gaps:`, each mutant that still survives, in the form
+REPAIR-1 gives. It writes those same mutants to
+`accepted-mutants.json` at the top of the criteria folder, as a list of
+`{"file", "line", "mutator", "replacement"}`, replacing what was there.
+With none surviving, the list is empty and there's no `Accepted gaps:`
+heading.
+
+## REPAIR-3: The repaired tests come back for approval
+
+Then proof-first prints what the tests check, as VIEW-1 says, counting
+changes from the approval commit instead of the start, and the
+approval command for the protected files as they are in the working tree,
+and asks `What next?` with the choices `Approve` and `Quit`, `Quit`
+highlighted at first. Cancelling it, or having no terminal, is the same as
+`Quit`. `Approve` makes a signed commit on top of `HEAD` as SIGN-1 says,
+except that it holds only the protected files, so the implementer's code
+stays out of it, uncommitted. `Quit` makes no commit and prints the hint
+QUIT-1 gives.
+
+After `Approve`, it exits 0 when every test passes, no protected file was
+put back, every gate passes and the review finds no security problem, and
+1 otherwise. After `Quit`, it exits 1, because the repaired tests aren't
+approved.
+

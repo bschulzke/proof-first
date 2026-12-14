@@ -58,6 +58,8 @@ export interface FakeOptions {
   review?: string | null
   /** Files the reviewer writes into its folder. */
   reviewerWrites?: Record<string, string>
+  /** Files the test-writer writes, in place of the usual criteria, tests and stub. */
+  testWriterWrites?: Record<string, string>
 }
 
 export interface Fake {
@@ -106,7 +108,7 @@ export function fakeClaude(options: FakeOptions = {}): Fake {
     }
     for (const message of options.messages ?? []) yield message
     if (call.role === 'test-writer' && !options.idle) {
-      for (const [file, text] of Object.entries(files)) {
+      for (const [file, text] of Object.entries(options.testWriterWrites ?? files)) {
         mkdirSync(dirname(join(call.cwd, file)), { recursive: true })
         writeFileSync(join(call.cwd, file), text)
       }

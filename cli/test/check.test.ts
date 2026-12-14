@@ -452,6 +452,49 @@ describe('mutation testing', () => {
   })
 })
 
+describe('accepted gaps', () => {
+  /** A report for src/add.js: 3 caught, and one surviving ArithmeticOperator mutant on line 2. */
+  const survivor = `import { mkdirSync, writeFileSync } from 'node:fs'
+mkdirSync('reports', { recursive: true })
+writeFileSync('reports/mutation.json', JSON.stringify(${JSON.stringify({
+    schemaVersion: '2',
+    thresholds: { high: 80, low: 60 },
+    files: {
+      'src/add.js': {
+        language: 'javascript',
+        source: '',
+        mutants: [
+          ...['0', '1', '2'].map((id) => ({ id, mutatorName: 'x', status: 'Killed', location: { start: { line: 1, column: 1 }, end: { line: 1, column: 2 } } })),
+          { id: '3', mutatorName: 'ArithmeticOperator', replacement: 'a - b', status: 'Survived', location: { start: { line: 2, column: 10 }, end: { line: 2, column: 15 } } },
+        ],
+      },
+    },
+  })}))
+`
+  const GAPS = 'proof/criteria/accepted-mutants.json'
+  const gap = (extra: Record<string, unknown> = {}) => JSON.stringify([{ file: 'src/add.js', line: 2, mutator: 'ArithmeticOperator', replacement: 'a - b', ...extra }]) + '\n'
+
+  it('[MUT-3] a surviving mutant listed as an accepted gap counts as neither caught nor missed', async () => {
+    const report = await check(make({ config: withMutation(), files: { [GAPS]: gap() }, after: { 'tools/mutate.mjs': survivor } }))
+    expect(report.findings).toEqual([])
+  })
+
+  it.each([
+    ['another line', { line: 3 }],
+    ['another mutator', { mutator: 'BlockStatement' }],
+    ['another replacement', { replacement: 'a * b' }],
+    ['another file', { file: 'src/old.js' }],
+  ])('[MUT-3] a gap that matches on all but %s still leaves the mutant missed', async (_, extra) => {
+    const report = await check(make({ config: withMutation(), files: { [GAPS]: gap(extra) }, after: { 'tools/mutate.mjs': survivor } }))
+    expect(about(report.findings, 'MUT-1')[0]).toContain('75')
+  })
+
+  it('[MUT-3] without the file, the survivor counts as missed', async () => {
+    const report = await check(make({ config: withMutation(), after: { 'tools/mutate.mjs': survivor } }))
+    expect(about(report.findings, 'MUT-1')[0]).toContain('75')
+  })
+})
+
 describe('where the rules come from', () => {
   it('[BASE-1] settings loosened in the change do not judge it', async () => {
     const loosened = withMutation({ mutation: { command: 'node tools/mutate.mjs', report: 'reports/mutation.json', threshold: 0 } })
