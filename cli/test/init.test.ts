@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { matches, parseConfig } from '../src/config.js'
+import { isProtected, matches, parseConfig } from '../src/config.js'
 import { key, repoState } from './helpers/fixture.js'
 import {
   END,
@@ -135,7 +135,19 @@ describe('the settings file', () => {
       criteria: 'proof/criteria/',
       tests: { paths: ['test/'], command: 'node test/run.mjs' },
       red: { failureTypes: ['AssertionError'], stubMarker: 'proof-first: not implemented' },
-      protectedPaths: ['.claude/', '.github/', 'AGENTS.md', 'CLAUDE.md'],
+      protectedPaths: [
+        '**/jest.config.*',
+        '**/jest.setup.*',
+        '**/setupTests.*',
+        '**/vite.config.*',
+        '**/vitest.config.*',
+        '**/vitest.setup.*',
+        '**/vitest.workspace.*',
+        '.claude/',
+        '.github/',
+        'AGENTS.md',
+        'CLAUDE.md',
+      ],
       exemptPaths: ['**/*.md', '.github/workflows/proof-first.yml', 'docs/', 'proof-first.config.json'],
       approvers: [approverLine()],
       mutation: null,
@@ -149,6 +161,26 @@ describe('the settings file', () => {
     const exempt = (path: string) => config.exemptPaths.some((pattern) => matches(pattern, path))
     for (const path of [SETTINGS, WORKFLOW, 'CLAUDE.md', 'README.md', 'docs/guide/usage.md', 'docs/diagram.png', 'src/notes/design.md']) expect(exempt(path), path).toBe(true)
     for (const path of ['package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts', '.github/workflows/deploy.yml', '.env', 'src/add.js']) expect(exempt(path), path).toBe(false)
+  })
+
+  it('[SET-5] protects the test runner settings and setup files, wherever they sit, and not app code', async () => {
+    const p = project()
+    expect((await runInit(p.dir, ...goodArgs())).code).toBe(0)
+    const config = parseConfig(read(p.dir, SETTINGS))
+    const runnerFiles = [
+      'vitest.config.ts',
+      'vitest.config.mts',
+      'web/vite.config.mts',
+      'vite.config.js',
+      'vitest.workspace.ts',
+      'jest.config.cjs',
+      'packages/api/jest.config.json',
+      'vitest.setup.ts',
+      'jest.setup.js',
+      'src/setupTests.ts',
+    ]
+    for (const path of runnerFiles) expect(isProtected(config, path), path).toBe(true)
+    for (const path of ['src/add.js', 'package.json', 'package-lock.json', 'src/vite-env.d.ts', 'src/config.ts']) expect(isProtected(config, path), path).toBe(false)
   })
 
   it('[SET-1] keeps the test command exactly as given', async () => {

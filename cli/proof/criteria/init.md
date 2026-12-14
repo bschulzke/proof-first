@@ -36,8 +36,8 @@ changes, for the developer to read before committing.
 `init --test-command "node test/run.mjs" --approver key.pub --ref <sha>`
 writes a settings file that `check` reads as: test command
 `node test/run.mjs`, exactly as given; the key in `key.pub` as the only
-approver; protected paths `.github/`, `.claude/`, `CLAUDE.md` and
-`AGENTS.md`; the exempt paths from SET-4; and every other setting at its
+approver; protected paths `.github/`, `.claude/`, `CLAUDE.md`,
+`AGENTS.md` and the test runner paths from SET-5; the exempt paths from SET-4; and every other setting at its
 default.
 
 ## SET-2: The test command is required
@@ -61,6 +61,16 @@ The settings file's `exemptPaths` is `docs/`, `**/*.md`,
 `proof-first.config.json` and `.github/workflows/proof-first.yml`. Files
 that can change how the app builds or runs, such as `package.json`, stay
 app code.
+
+## SET-5: The test runner's settings and setup files are protected
+
+The settings file's protected paths include `**/vitest.config.*`,
+`**/vitest.workspace.*`, `**/vite.config.*`, `**/jest.config.*`,
+`**/vitest.setup.*`, `**/jest.setup.*` and `**/setupTests.*`, whether or not
+those files exist yet, because they decide which tests run and what
+`expect` does. So `vitest.config.ts`, `web/vite.config.mts`,
+`jest.config.cjs` and `src/setupTests.ts` are protected, and `src/add.js`
+and `package.json` are not.
 
 ## KEY-1: The approver key comes from `--approver` or from git's signing key
 
