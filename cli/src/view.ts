@@ -29,22 +29,52 @@ interface Binding {
 }
 type Env = Map<string, Binding>
 
-/** A line under a test: an assertion it makes, or a call to a helper with the assertions reached through it (VIEW-5). */
-type Item = { assertion: Assertion } | { call: string; assertions: Assertion[] }
+/** A line of the view, with its indent. */
+type Line = [number, string]
+
+/** What a test's or helper's body does: its steps (VIEW-8), the assertions it makes itself, and the project functions it calls. */
+interface Steps {
+  lines: Line[]
+  assertions: Assertion[]
+  calls: Set<ts.Node>
+}
+
+/** A project function a test reaches, as listed under "Helpers the tests use:" (VIEW-5). */
+interface Helper {
+  file: string
+  /** Where it's declared in its file. */
+  at: number
+  /** Its name, after its object's or class's for a method. */
+  name: string
+  /** Its name with its parameters, as listed. */
+  heading: string
+  /** Its text, whitespace collapsed, to tell whether it changed (VIEW-6). */
+  text: string
+  steps: Steps
+  /** Whether it, or a helper it calls, makes an assertion. */
+  asserts: boolean
+}
 
 interface Test {
   /** The test file's path. */
   file: string
   name: string
   tags: Set<string>
-  cases: string[]
-  items: Item[]
   /** Every assertion, in the test and in the helpers it reaches. */
   assertions: Assertion[]
+  /** Every project function it reaches, directly or through others. */
+  helpers: Helper[]
   /** What tells this test apart from the one at the last commit: its file, name and text, and the helpers it reaches in the test paths (VIEW-4). */
   print: string
-  /** The lines under its name, each with its indent: cases, assertions and helper calls. */
-  lines: [number, string][]
+  /** The lines under its name, each with its indent: its cases, then its steps. */
+  lines: Line[]
+}
+
+interface Project {
+  tests: Test[]
+  results: Results
+  /** Each test file's setup outside its tests, line by line (VIEW-9). */
+  setup: Map<string, string[]>
 }
 
 /** The project as at the last commit: its files in dir, or null with no commit, and its criteria (VIEW-4). */
@@ -93,27 +123,49 @@ export function testView(dir: string, config: ProofConfig, criteria: Criterion[]
       const earlier = prior.filter((t) => same(t, test))
       const mark = !was ? '' : earlier.length === 0 ? '+ ' : earlier.some((t) => t.print === test.print) ? '' : '~ '
       out.push(test.assertions.length === 0 ? `  ${mark}⚠ ${test.name} (no assertion)` : `  ${mark}${test.name}`)
-      if (mark === '~ ') {
-        const key = ([indent, text]: [number, string]) => `${indent}\0${text}`
-        const old = earlier[0]!.lines
-        const byKey = new Map([...old, ...test.lines].map((l) => [key(l), l] as const))
-        for (const [m, k] of diff(old.map(key), test.lines.map(key))) {
-          const [indent, text] = byKey.get(k)!
-          out.push(`${' '.repeat(indent)}${m === '' ? '' : `${m} `}${text}`)
-        }
-      } else out.push(...test.lines.map(([indent, text]) => `${' '.repeat(indent)}${text}`))
+      out.push(...(mark === '~ ' ? marked(earlier[0]!.lines, test.lines) : unmarked(test.lines)))
     }
     const gone = new Set(prior.filter((t) => !named.some((n) => same(n, t))).map((t) => t.name))
     out.push(...[...gone].map((name) => `  - ${name} (removed)`))
     out.push('')
   }
+
+  // VIEW-9: setup outside the tests, for each file with a test shown.
+  const files = [...new Set([...showing].map((t) => t.file))].sort().filter((f) => (now.setup.get(f) ?? []).length > 0)
+  if (files.length > 0) out.push('Set up outside the tests:', ...files.flatMap((f) => [`  ${f}`, ...now.setup.get(f)!.map((l) => `    ${l}`), '']))
+
+  // VIEW-5: each helper the tests shown reach that makes an assertion, once; VIEW-6: marked against the last commit.
+  const key = (h: Helper) => `${h.file}\0${h.name}`
+  const listed = new Map<string, Helper>()
+  for (const t of showing) for (const h of t.helpers) if (h.asserts) listed.set(key(h), h)
+  const old = new Map(then.flatMap((t) => t.helpers).map((h) => [key(h), h] as const))
+  const marks = before !== undefined && before.dir !== null
+  if (listed.size > 0) out.push('Helpers the tests use:')
+  for (const h of [...listed.values()].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.at - b.at))) {
+    const was = old.get(key(h))
+    const mark = !marks ? '' : !was ? '+ ' : was.text === h.text ? '' : '~ '
+    out.push(`  ${mark}${h.heading} in ${h.file}`, ...(mark === '~ ' ? marked(was!.steps.lines, h.steps.lines) : unmarked(h.steps.lines)), '')
+  }
+
   const unchecked = results.unchecked([...showing].flatMap((t) => t.assertions))
   if (unchecked.length > 0) out.push('Results no test checks:', ...unchecked.map((u) => `  ⚠ ${u}`), '')
   return out.join('\n') + '\n'
 }
 
-/** Every test in the project's test files, by file, and what they check of results; or null with no test file. */
-function readProject(dir: string, config: ProofConfig): { tests: Test[]; results: Results } | null {
+const unmarked = (lines: Line[]) => lines.map(([indent, text]) => `${' '.repeat(indent)}${text}`)
+
+/** The lines now, with the lines dropped since before: each marked "+ " or "- " after its indent where it differs (VIEW-6). */
+function marked(before: Line[], now: Line[]): string[] {
+  const key = ([indent, text]: Line) => `${indent}\0${text}`
+  const byKey = new Map([...before, ...now].map((l) => [key(l), l] as const))
+  return diff(before.map(key), now.map(key)).map(([m, k]) => {
+    const [indent, text] = byKey.get(k)!
+    return `${' '.repeat(indent)}${m === '' ? '' : `${m} `}${text}`
+  })
+}
+
+/** Every test in the project's test files, by file, what they check of results, and each file's setup; or null with no test file. */
+function readProject(dir: string, config: ProofConfig): Project | null {
   const root = resolve(dir)
   const files = listFiles(root)
     .filter((path) => TEST_FILE.test(path) && config.tests.paths.some((p) => matches(p, path)))
@@ -122,13 +174,15 @@ function readProject(dir: string, config: ProofConfig): { tests: Test[]; results
   if (files.length === 0) return null
 
   const tests: Test[] = []
-  const results = new Results(root)
+  const setup = new Map<string, string[]>()
+  const results = new Results(root, config)
   for (const [program, paths] of programs(root, files)) {
     const checker = program.getTypeChecker()
     const helpers = new Helpers(checker, root, config)
     for (const path of paths) {
       const source = program.getSourceFile(join(root, path))
       if (!source) continue
+      setup.set(path, setupOf(source))
       for (const test of readTests(source, path, helpers)) {
         tests.push(test)
         for (const a of test.assertions) results.add(checker, a)
@@ -136,7 +190,7 @@ function readProject(dir: string, config: ProofConfig): { tests: Test[]; results
     }
   }
   tests.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0))
-  return { tests, results }
+  return { tests, results, setup }
 }
 
 /** Every file under root, as a path with "/", outside .git and node_modules. */
@@ -198,6 +252,11 @@ function kindOf(call: ts.CallExpression): { kind: 'describe' | 'test'; skipped: 
   return null
 }
 
+/** The function a describe, it or test call runs. */
+function bodyFn(call: ts.CallExpression): ts.ArrowFunction | ts.FunctionExpression | undefined {
+  return call.arguments.slice(1).filter((a) => ts.isArrowFunction(a) || ts.isFunctionExpression(a)).pop() as ts.ArrowFunction | ts.FunctionExpression | undefined
+}
+
 /** Calls it or test as Vitest and Jest do, and doesn't declare its own. */
 function isTestFile(source: ts.SourceFile): boolean {
   const named = (name: string) => name === 'it' || name === 'test'
@@ -225,35 +284,72 @@ function readTests(source: ts.SourceFile, file: string, helpers: Helpers): Test[
     if (kind && ts.isCallExpression(node)) {
       if (kind.skipped) return
       const names = [...describes, nameOf(node.arguments[0])]
-      const fn = node.arguments.slice(1).filter((a) => ts.isArrowFunction(a) || ts.isFunctionExpression(a)).pop() as ts.ArrowFunction | ts.FunctionExpression | undefined
+      const fn = bodyFn(node)
       if (kind.kind === 'describe') {
         if (fn) visit(fn.body, names)
         return
       }
       const name = names.map(tidy).filter((n) => n !== '').join(' > ')
-      const read = fn ? itemsIn(fn.body, helpers) : { items: [] as Item[], reached: new Set<ts.Node>() }
+      const steps = fn ? stepsOf(fn.body, new Map(), helpers) : { lines: [], assertions: [], calls: new Set<ts.Node>() }
+      const reached = new Set<ts.Node>()
+      for (const c of steps.calls) [c, ...helpers.reached(c)].forEach((h) => reached.add(h))
+      const reachedHelpers = [...reached].map((h) => helpers.info(h))
+      const cases = kind.table && ts.isArrayLiteralExpression(kind.table) ? kind.table.elements.map((e) => collapse(e.getText())) : []
       tests.push({
         file,
         name,
         tags: new Set(names.flatMap((n) => [...n.matchAll(TAG)].map((m) => m[1]!))),
-        cases: kind.table && ts.isArrayLiteralExpression(kind.table) ? kind.table.elements.map((e) => collapse(e.getText())) : [],
-        items: read.items,
-        assertions: read.items.flatMap((i) => ('assertion' in i ? [i.assertion] : i.assertions)),
-        print: [file, name, collapse(node.getText()), ...helpers.prints(read.reached)].join('\0'),
-        lines: [],
+        assertions: [...steps.assertions, ...reachedHelpers.flatMap((h) => h.steps.assertions)],
+        helpers: reachedHelpers,
+        print: [file, name, collapse(node.getText()), ...helpers.prints(reached)].join('\0'),
+        lines: [...cases.map((c): Line => [4, `case ${c}`]), ...steps.lines],
       })
-      const test = tests[tests.length - 1]!
-      test.lines.push(...test.cases.map((c): [number, string] => [4, `case ${c}`]))
-      for (const item of test.items) {
-        if ('assertion' in item) test.lines.push([4, line(item.assertion)])
-        else test.lines.push([4, item.call], ...item.assertions.map((a): [number, string] => [6, line(a)]))
-      }
       return
     }
     ts.forEachChild(node, (child) => visit(child, describes))
   }
   visit(source, [])
   return tests
+}
+
+/** VIEW-9: what a test file runs outside its tests, at its top level or directly inside a describe, line by line as written. */
+function setupOf(source: ts.SourceFile): string[] {
+  const lines: string[] = []
+  const visit = (statements: readonly ts.Statement[]): void => {
+    for (const s of statements) {
+      if (
+        ts.isImportDeclaration(s) ||
+        ts.isImportEqualsDeclaration(s) ||
+        ts.isTypeAliasDeclaration(s) ||
+        ts.isInterfaceDeclaration(s) ||
+        ts.isFunctionDeclaration(s) ||
+        ts.isClassDeclaration(s) ||
+        ts.isEmptyStatement(s) ||
+        (ts.isVariableStatement(s) && s.declarationList.declarations.every((d) => d.initializer && isFunction(d.initializer)))
+      ) {
+        continue
+      }
+      const kind = ts.isExpressionStatement(s) && ts.isCallExpression(s.expression) ? kindOf(s.expression) : null
+      if (kind && ts.isExpressionStatement(s) && ts.isCallExpression(s.expression)) {
+        const fn = bodyFn(s.expression)
+        if (kind.kind === 'describe' && !kind.skipped && fn && ts.isBlock(fn.body)) visit(fn.body.statements)
+        continue
+      }
+      if (holdsTests(s)) continue
+      const indent = source.getLineAndCharacterOfPosition(s.getStart()).character
+      for (const l of s.getText().split(/\r?\n/)) {
+        if (l.trim() !== '') lines.push(l.replace(new RegExp(`^[ \\t]{0,${indent}}`), '').trimEnd())
+      }
+    }
+  }
+  visit(source.statements)
+  return lines
+}
+
+/** Whether a statement makes describe or test calls, like a loop that makes a test for each element. */
+function holdsTests(node: ts.Node): boolean {
+  if (ts.isCallExpression(node) && kindOf(node)) return true
+  return ts.forEachChild(node, holdsTests) ?? false
 }
 
 function nameOf(node: ts.Expression | undefined): string {
@@ -267,24 +363,6 @@ const tidy = (name: string) => collapse(name.replace(TAG, ' '))
 
 function isConst(decl: ts.VariableDeclaration): boolean {
   return ts.isVariableDeclarationList(decl.parent) && (decl.parent.flags & ts.NodeFlags.Const) !== 0
-}
-
-/** The consts declared in a body, each set in env: the first declaration of each name. */
-function withConsts(body: ts.Node, env: Env): Env {
-  const declared = new Set<string>()
-  const find = (node: ts.Node): void => {
-    if (node !== body && ts.isFunctionLike(node)) return
-    if (ts.isVariableDeclaration(node) && isConst(node) && node.initializer) {
-      if (!ts.isIdentifier(node.name)) bind(node.name, node.initializer, env, env)
-      else if (!declared.has(node.name.text)) {
-        declared.add(node.name.text)
-        env.set(node.name.text, { node: node.initializer, env })
-      }
-    }
-    ts.forEachChild(node, find)
-  }
-  find(body)
-  return env
 }
 
 /** VIEW-7: binds the names of a declaration, a plain name or one taken apart, to what it's set to, where that's written. */
@@ -308,6 +386,36 @@ function bind(name: ts.BindingName, value: ts.Expression, from: Env, into: Env):
       if (prop && ts.isPropertyAssignment(prop)) bind(el.name, prop.initializer, found.env, into)
     }
   }
+}
+
+/** The plain names a declaration declares, taken apart or not. */
+function namesIn(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return [name.text]
+  return name.elements.flatMap((el) => (ts.isBindingElement(el) ? namesIn(el.name) : []))
+}
+
+/** Whether an expression holds a value only known when the tests run: a call, await or new, outside any function in it (VIEW-7). */
+function runsSomething(node: ts.Node): boolean {
+  if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isAwaitExpression(node) || ts.isTaggedTemplateExpression(node)) return true
+  if (isFunction(node)) return false
+  return ts.forEachChild(node, runsSomething) ?? false
+}
+
+/** VIEW-7: sets in env the names a declaration shows as what they're set to, and says whether it needs no step of its own. */
+function declare(d: ts.VariableDeclaration, env: Env): boolean {
+  const names = namesIn(d.name)
+  names.forEach((n) => env.delete(n))
+  if (!isConst(d) || !d.initializer) return false
+  if (isFunction(d.initializer)) return true
+  if (runsSomething(d.initializer)) return false
+  const trial: Env = new Map(env)
+  bind(d.name, d.initializer, env, trial)
+  const shown = names.every((n) => {
+    const b = trial.get(n)
+    return b !== undefined && render(b.node, b.env).length <= LONGEST
+  })
+  if (shown) names.forEach((n) => env.set(n, trial.get(n)!))
+  return shown
 }
 
 /** The expression a value comes to, following names and parts of lists and objects written out, with the names it's written in. */
@@ -354,89 +462,106 @@ function written(value: ts.Expression, env: Env): { items: ts.Expression[]; env:
   return { items: [...found.node.elements], env: found.env }
 }
 
-/** The lines under a test, in the order written, and the helpers it reaches. */
-function itemsIn(body: ts.Node, helpers: Helpers): { items: Item[]; reached: Set<ts.Node> } {
-  const items: Item[] = []
-  const reached = new Set<ts.Node>()
-  walk(body, withConsts(body, new Map()), helpers, [], {
-    assertion: (a) => items.push({ assertion: a }),
-    call: (call, env, helper, assertions) => {
-      reached.add(helper)
-      helpers.reached(helper).forEach((h) => reached.add(h))
-      if (assertions.length > 0) items.push({ call: render(call, env), assertions })
-    },
-  })
-  return { items, reached }
+// ---- The steps of a test or helper (VIEW-8) -----------------------------------
+
+/** The steps of a test's or helper's body, in the order written, indented four spaces. */
+function stepsOf(body: ts.Node, env: Env, helpers: Helpers): Steps {
+  const out: Steps = { lines: [], assertions: [], calls: new Set() }
+  addStep(body, env, 4, helpers, out)
+  return out
 }
 
-interface Visitor {
-  assertion(a: Assertion): void
-  call(call: ts.CallExpression, env: Env, helper: ts.Node, assertions: Assertion[]): void
+/** A loop over a list written out: `for (const x of [1, 2])` or `[1, 2].forEach((x) => …)`, or null. */
+function loopOver(s: ts.Node, env: Env): { name: ts.BindingName | undefined; list: { items: ts.Expression[]; env: Env }; body: ts.Node } | null {
+  if (ts.isForOfStatement(s) && ts.isVariableDeclarationList(s.initializer) && s.initializer.declarations.length === 1) {
+    const list = written(s.expression, env)
+    return list && { name: s.initializer.declarations[0]!.name, list, body: s.statement }
+  }
+  const e = ts.isExpressionStatement(s) ? s.expression : s
+  if (!ts.isCallExpression(e) || !ts.isPropertyAccessExpression(e.expression) || e.expression.name.text !== 'forEach') return null
+  const fn = e.arguments[0]
+  if (!fn || !(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))) return null
+  const list = written(e.expression.expression, env)
+  return list && { name: fn.parameters[0]?.name, list, body: fn.body }
 }
 
-/** Finds the assertions in node, in the order written: in helpers it calls, with their parameters set to its arguments, and once for each element of a list written out that it loops over (VIEW-5, VIEW-7). */
-function walk(node: ts.Node, env: Env, helpers: Helpers, stack: ts.Node[], visit: Visitor): void {
-  const a = assertionOf(node, env)
-  if (a) {
-    visit.assertion(a)
+/** Adds a statement's lines, or an expression's when a function's body is one, to out. */
+function addStep(s: ts.Node, env: Env, indent: number, helpers: Helpers, out: Steps): void {
+  if (ts.isEmptyStatement(s) || ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s)) return
+  if (ts.isBlock(s)) {
+    const inner: Env = new Map(env)
+    for (const st of s.statements) addStep(st, inner, indent, helpers, out)
     return
   }
-  // for (const x of [1, 2]) { … }
-  if (ts.isForOfStatement(node) && ts.isVariableDeclarationList(node.initializer) && node.initializer.declarations.length === 1) {
-    const list = written(node.expression, env)
-    if (list) {
-      for (const item of list.items) {
-        const inner: Env = new Map(env)
-        bind(node.initializer.declarations[0]!.name, item, list.env, inner)
-        walk(node.statement, withConsts(node.statement, inner), helpers, stack, visit)
-      }
-      return
+  const loop = loopOver(s, env)
+  if (loop) {
+    for (const item of loop.list.items) {
+      const inner: Env = new Map(env)
+      if (loop.name) bind(loop.name, item, loop.list.env, inner)
+      addStep(loop.body, inner, indent, helpers, out)
     }
+    return
   }
-  if (ts.isCallExpression(node)) {
-    // [1, 2].forEach((x) => { … })
-    const callee = node.expression
-    const fn = node.arguments[0]
-    if (ts.isPropertyAccessExpression(callee) && callee.name.text === 'forEach' && fn && (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))) {
-      const list = written(callee.expression, env)
-      if (list) {
-        for (const item of list.items) {
-          const inner: Env = new Map(env)
-          if (fn.parameters[0]) bind(fn.parameters[0].name, item, list.env, inner)
-          walk(fn.body, withConsts(fn.body, inner), helpers, stack, visit)
-        }
-        return
-      }
-    }
-    const helper = helpers.of(node)
-    if (helper) {
-      node.arguments.forEach((arg) => walk(arg, env, helpers, stack, visit))
-      const assertions: Assertion[] = []
-      if (!stack.includes(helper)) {
-        const inner: Env = new Map()
-        parametersOf(helper).forEach((param, i) => {
-          if (param.dotDotDotToken) return
-          const arg = node.arguments[i]
-          if (arg && !ts.isSpreadElement(arg)) bind(param.name, arg, env, inner)
-          else if (!arg && param.initializer) bind(param.name, param.initializer, inner, inner)
-        })
-        const body = bodyOf(helper)!
-        walk(body, withConsts(body, inner), helpers, [...stack, helper], {
-          assertion: (found) => assertions.push(found),
-          call: (_call, _env, _helper, found) => assertions.push(...found),
-        })
-      }
-      visit.call(node, env, helper, assertions)
-      return
-    }
+  const nested = (part: ts.Node, header: string | null) => {
+    if (header !== null) out.lines.push([indent, header])
+    addStep(part, new Map(env), indent + 2, helpers, out)
   }
-  ts.forEachChild(node, (child) => walk(child, env, helpers, stack, visit))
+  if (ts.isIfStatement(s)) {
+    found(s.expression, env, helpers, out.calls)
+    nested(s.thenStatement, headerOf(s, s.thenStatement, env))
+    if (s.elseStatement) nested(s.elseStatement, 'else')
+    return
+  }
+  if (ts.isForStatement(s) || ts.isForOfStatement(s) || ts.isForInStatement(s) || ts.isWhileStatement(s)) {
+    ts.forEachChild(s, (c) => (c === s.statement ? undefined : found(c, env, helpers, out.calls)))
+    nested(s.statement, headerOf(s, s.statement, env))
+    return
+  }
+  if (ts.isTryStatement(s)) {
+    nested(s.tryBlock, 'try')
+    if (s.catchClause) nested(s.catchClause.block, headerOf(s.catchClause, s.catchClause.block, env))
+    if (s.finallyBlock) nested(s.finallyBlock, 'finally')
+    return
+  }
+  if (ts.isVariableStatement(s) && s.declarationList.declarations.map((d) => declare(d, env)).every(Boolean)) return
+  // Any other statement: the assertions it makes, in functions written inside it too, or else the statement as written.
+  const assertions = found(s, env, helpers, out.calls)
+  out.assertions.push(...assertions)
+  if (assertions.length > 0) out.lines.push(...assertions.map((a): Line => [indent, line(a)]))
+  else out.lines.push([indent, render(s, env).replace(/^;+\s*|\s*;+$/g, '')])
 }
 
-/** The project's own functions that tests call, and the helpers each reaches (VIEW-5). */
+/** The part of a statement before the statements it holds, like `if (ready)`, with its names shown as VIEW-7 says. */
+function headerOf(s: ts.Node, inner: ts.Node, env: Env): string {
+  return collapse(substituted(s, env, new Set(), inner.getStart()))
+}
+
+/** The assertions in node, in the order written, in functions written inside it too; adds the project functions it calls to calls. */
+function found(node: ts.Node, env: Env, helpers: Helpers, calls: Set<ts.Node>): Assertion[] {
+  const assertions: Assertion[] = []
+  const visit = (n: ts.Node, env: Env): void => {
+    const a = assertionOf(n, env)
+    if (a) assertions.push(a)
+    if (ts.isCallExpression(n)) {
+      const helper = helpers.of(n)
+      if (helper) calls.add(helper)
+    }
+    if (ts.isFunctionLike(n)) {
+      // A function's own parameters aren't the names outside it.
+      const inner: Env = new Map(env)
+      n.parameters.forEach((p) => namesIn(p.name).forEach((name) => inner.delete(name)))
+      ts.forEachChild(n, (c) => visit(c, inner))
+    } else ts.forEachChild(n, (c) => visit(c, env))
+  }
+  visit(node, env)
+  return assertions
+}
+
+/** The project's own functions that tests call, what each does and the helpers each reaches (VIEW-5). */
 class Helpers {
   private readonly roots: string[]
   private readonly known = new Map<ts.Node, Set<ts.Node>>()
+  private readonly infos = new Map<ts.Node, Helper>()
 
   constructor(
     private readonly checker: ts.TypeChecker,
@@ -475,6 +600,23 @@ class Helpers {
     return found
   }
 
+  /** A helper as listed: where it is, its name and parameters, and its steps, with its parameters as their names. */
+  info(helper: ts.Node): Helper {
+    let info = this.infos.get(helper)
+    if (!info) {
+      const fn = functionOf(helper)!
+      const name = helperName(helper)
+      const params = fn.parameters
+        .filter((p) => !(ts.isIdentifier(p.name) && p.name.text === 'this'))
+        .map((p) => `${p.dotDotDotToken ? '...' : ''}${p.name.getText()}${p.initializer ? ` = ${p.initializer.getText()}` : ''}`)
+      const steps = stepsOf(fn.body!, new Map(), this)
+      info = { file: this.path(helper)!, at: helper.getStart(), name, heading: collapse(`${name}(${params.join(', ')})`), text: collapse(helper.getText()), steps, asserts: false }
+      this.infos.set(helper, info)
+      info.asserts = steps.assertions.length > 0 || [...this.reached(helper)].some((h) => this.info(h).steps.assertions.length > 0)
+    }
+    return info
+  }
+
   /** The text of each helper in the test paths, in a fixed order. */
   prints(reached: Set<ts.Node>): string[] {
     return [...reached]
@@ -485,15 +627,32 @@ class Helpers {
   }
 
   private path(node: ts.Node): string | null {
-    const file = resolve(node.getSourceFile().fileName)
-    for (const r of this.roots) if (file.startsWith(r + sep)) return file.slice(r.length + 1).split(sep).join('/')
-    return null
+    return relativePath(this.roots, node)
   }
 
   private inProject(node: ts.Node): boolean {
     const source = node.getSourceFile()
     return this.path(node) !== null && !source.isDeclarationFile && !resolve(source.fileName).split(sep).includes('node_modules')
   }
+}
+
+/** A node's file as a path under one of these roots, with "/", or null outside them. */
+function relativePath(roots: string[], node: ts.Node): string | null {
+  const file = resolve(node.getSourceFile().fileName)
+  for (const r of roots) if (file.startsWith(r + sep)) return file.slice(r.length + 1).split(sep).join('/')
+  return null
+}
+
+/** A helper's name: a method's after its class's or object's and a dot (VIEW-5). */
+function helperName(decl: ts.Node): string {
+  const own = (decl as ts.NamedDeclaration).name?.getText() ?? ''
+  const holder = decl.parent
+  if (ts.isClassLike(holder)) return holder.name ? `${holder.name.text}.${own}` : own
+  if (ts.isObjectLiteralExpression(holder)) {
+    const set = holder.parent
+    if ((ts.isVariableDeclaration(set) || ts.isPropertyAssignment(set)) && set.initializer === holder) return `${helperName(set)}.${own}`
+  }
+  return own
 }
 
 /** The function a declaration declares: a function, a method, or a const or property set to one. */
@@ -510,10 +669,6 @@ function functionOf(decl: ts.Node): Fn | null {
 /** The body of a function, method or const set to one, or null. */
 function bodyOf(decl: ts.Node): ts.Node | null {
   return functionOf(decl)?.body ?? null
-}
-
-function parametersOf(decl: ts.Node): readonly ts.ParameterDeclaration[] {
-  return functionOf(decl)?.parameters ?? []
 }
 
 /** The assertion this call ends, like expect(x).not.toBe(y), or null. */
@@ -568,14 +723,16 @@ function render(node: ts.Node, env: Env): string {
   return collapse(substituted(node, env, new Set()))
 }
 
-function substituted(node: ts.Node, env: Env, seen: Set<Binding>): string {
+/** The node's text up to `to`, with names swapped for what they stand for and comments left out. */
+function substituted(node: ts.Node, env: Env, seen: Set<Binding>, to = node.getEnd()): string {
   const text = node.getSourceFile().text
   const swaps: { start: number; end: number; text: string }[] = []
   const visit = (n: ts.Node): void => {
+    if (n.getStart() >= to) return
     const b = ts.isIdentifier(n) && isValueUse(n) ? env.get(n.text) : isPart(n) ? partOf(n, env, seen) ?? undefined : undefined
     if (b && !seen.has(b) && !isFunction(b.node)) {
       const inner = collapse(substituted(b.node, b.env, new Set([...seen, b])))
-      if (inner.length <= LONGEST) {
+      if (inner.length <= LONGEST && n.getEnd() <= to) {
         swaps.push({ start: n.getStart(), end: n.getEnd(), text: needsParens(b.node, n as ts.Expression) ? `(${inner})` : inner })
         return
       }
@@ -583,13 +740,36 @@ function substituted(node: ts.Node, env: Env, seen: Set<Binding>): string {
     ts.forEachChild(n, visit)
   }
   visit(node)
+  const notes = comments(node)
+  const raw = (from: number, until: number) => {
+    let kept = ''
+    for (const [start, end] of notes) {
+      if (end <= from || start >= until) continue
+      kept += text.slice(from, start)
+      from = end
+    }
+    return kept + text.slice(from, until)
+  }
   let out = ''
   let at = node.getStart()
   for (const s of swaps) {
-    out += text.slice(at, s.start) + s.text
+    out += raw(at, s.start) + s.text
     at = s.end
   }
-  return out + text.slice(at, node.getEnd())
+  return out + raw(at, to)
+}
+
+/** Where the comments inside a node are, in order. */
+function comments(node: ts.Node): [number, number][] {
+  const text = node.getSourceFile().text
+  const found: [number, number][] = []
+  const visit = (n: ts.Node): void => {
+    if (ts.isJSDoc(n)) return
+    if (n !== node) for (const c of ts.getLeadingCommentRanges(text, n.pos) ?? []) if (c.pos >= node.getStart()) found.push([c.pos, c.end])
+    n.getChildren().forEach(visit)
+  }
+  visit(node)
+  return [...new Map(found.map((c) => [c[0], c] as const)).values()].sort((a, b) => a[0] - b[0])
 }
 
 /** `x.name` or `x[0]` used as a value, not called and not assigned to. */
@@ -716,7 +896,10 @@ class Results {
   private readonly roots: string[]
   private readonly functions = new Map<ts.Node, Checked>()
 
-  constructor(root: string) {
+  constructor(
+    root: string,
+    private readonly config: ProofConfig,
+  ) {
     this.roots = [root, realpathSync(root)]
   }
 
@@ -789,7 +972,7 @@ class Results {
     let symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(callee) ? callee.name : callee)
     if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol)
     const decl = symbol?.declarations?.[0]
-    if (!symbol || !decl || !this.inProject(decl)) return null
+    if (!symbol || !decl || !this.inProject(decl) || this.inTests(decl)) return null
     let fn = this.functions.get(decl)
     if (!fn) {
       fn = { name: symbol.name, by: new Set(), properties: [], checked: new Set() }
@@ -810,6 +993,12 @@ class Results {
   private inProject(node: ts.Node): boolean {
     const file = resolve(node.getSourceFile().fileName)
     return this.roots.some((r) => file.startsWith(r + sep)) && !file.split(sep).includes('node_modules')
+  }
+
+  /** Declared in the test paths, like a test's own helper or fixture. */
+  private inTests(node: ts.Node): boolean {
+    const path = relativePath(this.roots, node)
+    return path !== null && this.config.tests.paths.some((p) => matches(p, path))
   }
 }
 
