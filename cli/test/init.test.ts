@@ -451,14 +451,12 @@ describe('CLAUDE.md', () => {
 })
 
 describe('existing files', () => {
-  it('[KEEP-1] leaves an existing settings file alone and still writes the rest', async () => {
+  it('[KEEP-1] is refused in a project that already has a settings file, pointing to proof-first update', async () => {
     const mine = '{\n  "tests": { "command": "make test" }\n}\n'
     const p = project({ [SETTINGS]: mine })
     p.commit('Our own settings')
-    const ran = await runInit(p.dir, '--ref', REF)
-    expect(ran.code).toBe(0)
+    await expectRefused(p.dir, goodArgs(), 'proof-first update')
     expect(read(p.dir, SETTINGS)).toBe(mine)
-    expect(printed(ran)).toEqual({ [SETTINGS]: ['Kept'], [WORKFLOW]: ['Wrote'], 'CLAUDE.md': ['Wrote'] })
   })
 
   it('[KEEP-1] leaves an existing workflow alone and still writes the rest', async () => {
@@ -471,15 +469,11 @@ describe('existing files', () => {
     expect(printed(ran)).toEqual({ [SETTINGS]: ['Wrote'], [WORKFLOW]: ['Kept'], 'CLAUDE.md': ['Wrote'] })
   })
 
-  it('[KEEP-1] changes nothing when run a second time, even with other options', async () => {
+  it('[KEEP-1] is refused when run a second time, changing nothing, even with other options', async () => {
     const p = project({ 'CLAUDE.md': '# Notes\n' })
     p.commit('Agent notes')
     expect((await runInit(p.dir, ...goodArgs())).code).toBe(0)
-    const first = snapshot(p.dir)
-    const again = await runInit(p.dir, '--test-command', 'make test', '--approver', pubFile('stranger'), '--ref', REF.replace(/^3/, 'a'))
-    expect(again.code).toBe(0)
-    expect(snapshot(p.dir)).toEqual(first)
-    expect(printed(again)).toEqual({ [SETTINGS]: ['Kept'], [WORKFLOW]: ['Kept'], 'CLAUDE.md': ['Kept'] })
+    await expectRefused(p.dir, ['--test-command', 'make test', '--approver', pubFile('stranger'), '--ref', REF.replace(/^3/, 'a')], 'proof-first update')
   })
 
   it('[KEEP-1] refuses a CLAUDE.md that links outside the repository, naming it', async () => {
