@@ -4,6 +4,7 @@ import { init } from './init.js'
 import type { QueryFn } from './claude.js'
 import { approve, implement, loop, review } from './loop.js'
 import type { CheckReport } from './types.js'
+import { update } from './update.js'
 
 export type { Io } from './types.js'
 import type { Io } from './types.js'
@@ -45,6 +46,7 @@ export async function main(argv: string[], io: Io, deps: { query?: QueryFn } = {
   if (command === undefined || command.startsWith('-')) return loop(argv, io, deps.query)
   // init and loop read their own options.
   if (command === 'init') return init(rest, io)
+  if (command === 'update') return update(rest, io)
   if (command === 'loop') return loop(rest, io, deps.query)
   if (command === 'approve') return approve(rest, io)
   if (command === 'review') return review(rest, io)

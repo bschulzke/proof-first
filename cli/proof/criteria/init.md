@@ -165,14 +165,13 @@ With no `CLAUDE.md`, `init` writes one holding the block. An existing
 If the block is already there, it's replaced where it stands, never added
 twice.
 
-## KEEP-1: `init` never overwrites the project's files
+## KEEP-1: `init` sets a project up once and never overwrites its files
 
-A settings file or workflow the project already has is left exactly as it
-is and printed as `Kept`, and `init` still writes what's missing. With a
-settings file already there, `--test-command` and `--approver` aren't
-needed. Running `init` a second time changes nothing. `init` never writes
-outside the repository: a `CLAUDE.md` or `.github` that is a link to
-somewhere outside it is refused naming it.
+In a project that already has a settings file, `init` is refused, saying to
+run `proof-first update` (`update.md`). A workflow the project already has
+is left exactly as it is and printed as `Kept`, and `init` still writes
+what's missing. `init` never writes outside the repository: a `CLAUDE.md` or
+`.github` that is a link to somewhere outside it is refused naming it.
 
 ## E2E-1: A project set up by `init` can prove a feature
 
