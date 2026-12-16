@@ -9,8 +9,8 @@ import type { Io } from './cli.js'
 import { CONFIG_FILE } from './config.js'
 import { Repo, run } from './git.js'
 
-const WORKFLOW_FILE = '.github/workflows/proof-first.yml'
-const AGENT_FILE = 'CLAUDE.md'
+export const WORKFLOW_FILE = '.github/workflows/proof-first.yml'
+export const AGENT_FILE = 'CLAUDE.md'
 const RUNNER_FILES = [
   '**/vitest.config.*',
   '**/vitest.workspace.*',
@@ -49,7 +49,8 @@ const VITEST_MUTATION = {
   threshold: 80,
 }
 
-class Refused extends Error {}
+/** A refusal: the command exits 2 with this message and writes nothing. */
+export class Refused extends Error {}
 
 /**
  * Runs "proof-first init <options>": sets up the git repository at io.cwd to
@@ -62,31 +63,21 @@ export async function init(argv: string[], io: Io): Promise<number> {
     const root = await repoRoot(io.cwd)
     const repo = new Repo(root)
 
-    const ref = options.get('ref') ?? (await runningCommit())
-    if (ref === null) throw new Refused(`--ref is needed: this proof-first isn't running from a git checkout of bschulzke/proof-first, so there's no commit to pin for CI`)
-    if (!/^[0-9a-f]{40}$/.test(ref)) throw new Refused('--ref must be the full 40-character commit SHA of bschulzke/proof-first to run in CI')
+    if (existsSync(join(root, CONFIG_FILE))) {
+      throw new Refused(`this project already has ${CONFIG_FILE}. To bring it up to this proof-first, run: proof-first update`)
+    }
+    const ref = await pinnedRef(options.get('ref'))
     for (const path of [CONFIG_FILE, WORKFLOW_FILE, AGENT_FILE]) insideRepo(root, path)
 
     // Work out every file first, so a refusal leaves the project as it was.
     const warnings: string[] = []
     const files: [path: string, content: string | null][] = []
 
-    if (existsSync(join(root, CONFIG_FILE))) files.push([CONFIG_FILE, null])
-    else {
-      const command = testCommand(root, options.get('test-command'))
-      const approver = await approverKey(repo, io.cwd, options.get('approver'), warnings)
-      const settings = {
-        tests: { command },
-        // SET-5: the test runner's settings and setup files decide which tests run.
-        protectedPaths: ['.github/', '.claude/', 'CLAUDE.md', 'AGENTS.md', ...RUNNER_FILES],
-        // SET-4: paths that aren't app code, so a change touching only these runs no tests.
-        exemptPaths: ['docs/', '**/*.md', CONFIG_FILE, WORKFLOW_FILE],
-        approvers: [approver],
-        gates: gates(root),
-        mutation: usesVitest(root) && existsSync(join(root, 'package-lock.json')) ? VITEST_MUTATION : null,
-      }
-      files.push([CONFIG_FILE, JSON.stringify(settings, null, 2) + '\n'])
-    }
+    const command = testCommand(root, options.get('test-command'))
+    const approver = await approverKey(repo, io.cwd, options.get('approver'), warnings)
+    const { protectedPaths, exemptPaths, gates, mutation } = defaultSettings(root)
+    const settings = { tests: { command }, protectedPaths, exemptPaths, approvers: [approver], gates, mutation }
+    files.push([CONFIG_FILE, JSON.stringify(settings, null, 2) + '\n'])
 
     files.push([WORKFLOW_FILE, existsSync(join(root, WORKFLOW_FILE)) ? null : workflow(ref)])
 
@@ -126,6 +117,31 @@ function readOptions(args: string[]): Map<string, string> {
   return options
 }
 
+/** CI-1: the commit CI runs, from --ref or the commit of the proof-first that's running. */
+export async function pinnedRef(given: string | undefined): Promise<string> {
+  const ref = given ?? (await runningCommit())
+  if (ref === null) throw new Refused(`--ref is needed: this proof-first isn't running from a git checkout of bschulzke/proof-first, so there's no commit to pin for CI`)
+  if (!/^[0-9a-f]{40}$/.test(ref)) throw new Refused('--ref must be the full 40-character commit SHA of bschulzke/proof-first to run in CI')
+  return ref
+}
+
+/** The settings init writes for this project besides the test command and the approvers. */
+export function defaultSettings(root: string): {
+  protectedPaths: string[]
+  exemptPaths: string[]
+  gates: { name: string; command: string }[]
+  mutation: typeof VITEST_MUTATION | null
+} {
+  return {
+    // SET-5: the test runner's settings and setup files decide which tests run.
+    protectedPaths: ['.github/', '.claude/', 'CLAUDE.md', 'AGENTS.md', ...RUNNER_FILES],
+    // SET-4: paths that aren't app code, so a change touching only these runs no tests.
+    exemptPaths: ['docs/', '**/*.md', CONFIG_FILE, WORKFLOW_FILE],
+    gates: gates(root),
+    mutation: usesVitest(root) && existsSync(join(root, 'package-lock.json')) ? VITEST_MUTATION : null,
+  }
+}
+
 /** CI-1: the commit checked out in the git repository whose cli folder holds this package, or null. */
 async function runningCommit(): Promise<string | null> {
   const repo = new Repo(PACKAGE)
@@ -138,7 +154,7 @@ async function runningCommit(): Promise<string | null> {
   }
 }
 
-async function repoRoot(cwd: string): Promise<string> {
+export async function repoRoot(cwd: string): Promise<string> {
   try {
     return (await new Repo(cwd).text(['rev-parse', '--show-toplevel'])).trim()
   } catch {
@@ -147,7 +163,7 @@ async function repoRoot(cwd: string): Promise<string> {
 }
 
 /** Refuses a path whose existing parts are links that lead outside the repository. */
-function insideRepo(root: string, path: string): void {
+export function insideRepo(root: string, path: string): void {
   const realRoot = realpathSync(root)
   const parts = path.split('/')
   for (let i = 1; i <= parts.length; i++) {
@@ -288,7 +304,7 @@ async function gitConfig(repo: Repo, name: string): Promise<string | null> {
 }
 
 /** CLAUDE.md with the rules block replaced where it stands, or added after the project's own text. */
-function withRules(own: string | null): string {
+export function withRules(own: string | null): string {
   if (own === null) return `${RULES}\n`
   const start = own.indexOf(START)
   const end = start < 0 ? -1 : own.indexOf(END, start)
@@ -296,7 +312,7 @@ function withRules(own: string | null): string {
   return `${own}${own.endsWith('\n') ? '\n' : '\n\n'}${RULES}\n`
 }
 
-function workflow(ref: string): string {
+export function workflow(ref: string): string {
   return `name: proof-first
 
 # Runs proof-first's check on every pull request. Its findings fail the job.
