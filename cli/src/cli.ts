@@ -14,6 +14,9 @@ const USAGE = `Usage:
                                                    Set this repository up to use proof-first, with CI running
                                                    bschulzke/proof-first at commit <sha> (by default, the
                                                    commit of this proof-first)
+  proof-first update [--ref <sha>] [--yes]        Bring a project set up by an older proof-first up to what this
+                                                   version's init writes, showing the changes and asking first
+                                                   (--yes writes without asking)
   proof-first check --base <ref> [--head <ref>]   Run every check on the change from base to head (HEAD by default)
   proof-first hash [--base <ref>]                  Print the approval hash of the protected files committed at HEAD,
                                                    under the settings at <ref> (HEAD by default)
@@ -44,7 +47,7 @@ export async function main(argv: string[], io: Io, deps: { query?: QueryFn } = {
   }
   // With no command, or only options, proof-first runs the loop.
   if (command === undefined || command.startsWith('-')) return loop(argv, io, deps.query)
-  // init and loop read their own options.
+  // init, update and loop read their own options.
   if (command === 'init') return init(rest, io)
   if (command === 'update') return update(rest, io)
   if (command === 'loop') return loop(rest, io, deps.query)
