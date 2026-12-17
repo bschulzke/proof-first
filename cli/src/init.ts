@@ -120,7 +120,7 @@ function readOptions(args: string[]): Map<string, string> {
 /** CI-1: the commit CI runs, from --ref or the commit of the proof-first that's running. */
 export async function pinnedRef(given: string | undefined): Promise<string> {
   const ref = given ?? (await runningCommit())
-  if (ref === null) throw new Refused(`--ref is needed: this proof-first isn't running from a git checkout of bschulzke/proof-first, so there's no commit to pin for CI`)
+  if (ref === null) throw new Refused(`--ref is needed: this proof-first isn't running from a git checkout of bschulzke/proof-first or a package packed from one, so there's no commit to pin for CI`)
   if (!/^[0-9a-f]{40}$/.test(ref)) throw new Refused('--ref must be the full 40-character commit SHA of bschulzke/proof-first to run in CI')
   return ref
 }
@@ -142,16 +142,20 @@ export function defaultSettings(root: string): {
   }
 }
 
-/** CI-1: the commit checked out in the git repository whose cli folder holds this package, or null. */
+/**
+ * CI-1, PKG-2: the commit checked out in the git repository whose cli folder
+ * holds this package, else the commit an installed package was packed from, or null.
+ */
 async function runningCommit(): Promise<string | null> {
   const repo = new Repo(PACKAGE)
   try {
     const top = (await repo.text(['rev-parse', '--show-toplevel'])).trim()
-    if (realpathSync(join(top, 'cli')) !== realpathSync(PACKAGE)) return null
-    return (await repo.text(['rev-parse', 'HEAD'])).trim()
+    if (realpathSync(join(top, 'cli')) === realpathSync(PACKAGE)) return (await repo.text(['rev-parse', 'HEAD'])).trim()
   } catch {
-    return null
+    // Not in a git repository: an installed package.
   }
+  const packed = join(PACKAGE, 'dist', 'packed-commit')
+  return existsSync(packed) ? readFileSync(packed, 'utf8').trim() : null
 }
 
 export async function repoRoot(cwd: string): Promise<string> {
