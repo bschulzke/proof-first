@@ -141,8 +141,9 @@ and keeps `${{ }}` out of `run` scripts. `--ref` must be a full
 40-character lower-case commit SHA; with anything else, `init` is refused
 naming `--ref`. Without it, the workflow pins the commit of the proof-first
 that's running: the commit checked out in the git repository whose `cli`
-folder holds the running package. When the running package isn't in such a
-repository, `init` without `--ref` is refused naming `--ref`.
+folder holds the running package, or, for a package installed from npm, the
+commit it was packed from (`package.md`). When neither is known, `init`
+without `--ref` is refused naming `--ref`.
 
 ## AGENT-1: `CLAUDE.md` gets the rules block
 
