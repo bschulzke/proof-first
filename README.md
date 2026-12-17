@@ -63,7 +63,7 @@ npm i -D proof-first
 npx proof-first init --test-command "npm test" --approver ~/.ssh/id_ed25519.pub
 ```
 
-`init` sets the project up: the CI workflow, `proof.config.json` and the rules block in `CLAUDE.md`. The workflow pins the commit of bschulzke/proof-first the installed package was packed from, so CI runs the same checks as your local copy. After upgrading the package, `npx proof-first update` moves the pin and brings the project's setup up to date, showing the changes first.
+`init` sets the project up: the CI workflow, `proof-first.config.json` and the rules block in `CLAUDE.md`. The workflow pins the commit of bschulzke/proof-first the installed package was packed from, so CI runs the same checks as your local copy. After upgrading the package, `npx proof-first update` moves the pin and brings the project's setup up to date, showing the changes first.
 
 Then `npx proof-first` turns a spec into criteria and failing tests and stops for your approval, and `npx proof-first --help` lists the other commands. Their criteria are in `cli/proof/criteria/`.
 
