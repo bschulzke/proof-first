@@ -52,12 +52,32 @@ Every change here decides whether other projects' changes are trusted, so this r
 node --test $(find actions scripts -name '*.test.*')   # the shared actions' tests
 ```
 
-## The proof-first CLI (in progress)
+## The proof-first CLI
 
-`cli/` holds the next version: a TypeScript command, `proof-first check`, that runs the same checks locally and in CI. Its criteria are in `cli/proof/criteria/check.md`.
+`cli/` holds the next version: a TypeScript command that runs the whole loop, from a spec to criteria and failing tests, your approval, the implementer, and the checks, locally and in CI. It's published to npm as `proof-first`.
 
-`proof-first init`, which sets a project up to use the CLI, is next. Its criteria are in `cli/proof/criteria/init.md`. The tests are written and fail until it's built.
+### Install it in a project
+
+```sh
+npm i -D proof-first
+npx proof-first init --test-command "npm test" --approver ~/.ssh/id_ed25519.pub
+```
+
+`init` sets the project up: the CI workflow, `proof-first.config.json` and the rules block in `CLAUDE.md`. The workflow pins the commit of bschulzke/proof-first the installed package was packed from, so CI runs the same checks as your local copy. After upgrading the package, `npx proof-first update` moves the pin and brings the project's setup up to date, showing the changes first.
+
+Then `npx proof-first` turns a spec into criteria and failing tests and stops for your approval, and `npx proof-first --help` lists the other commands. Their criteria are in `cli/proof/criteria/`.
+
+### Work on the CLI
 
 ```sh
 cd cli && npm ci && npm test
 ```
+
+To try a package before publishing it, pack it from a clean checkout and install the tarball in a project:
+
+```sh
+cd cli && npm pack                     # refuses if anything isn't committed
+cd ../my-project && npm i -D ../proof-first/cli/proof-first-*.tgz
+```
+
+`npm pack` and `npm publish` build `dist/` and record the checked-out commit, which is what `init` and `update` pin when run from the installed package. They refuse a checkout with uncommitted changes, so that commit always holds the code the package ships.
